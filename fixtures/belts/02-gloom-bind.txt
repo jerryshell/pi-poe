@@ -1,0 +1,18 @@
+Item Class: Belts
+Rarity: Rare
+Gloom Bind
+Crystal Belt
+--------
+Requirements:
+Level: 68
+--------
+Item Level: 85
+--------
++63 to maximum Energy Shield
+--------
++54 to maximum Energy Shield
++31% to Chaos Resistance
++35% to Cold Resistance
++34% to Lightning Resistance
++22 to Dexterity
+--------

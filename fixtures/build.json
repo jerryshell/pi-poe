@@ -1,0 +1,14 @@
+{
+  "name": "测试角色",
+  "class": "Deadeye",
+  "level": 94,
+  "league": "Covens",
+  "life": 4280,
+  "energyShield": 0,
+  "resist": { "fire": 96, "cold": 104, "lightning": 76, "chaos": -18 },
+  "resistCap": { "fire": 75, "cold": 75, "lightning": 75, "chaos": -60 },
+  "attributes": { "str": 168, "dex": 312, "int": 118 },
+  "requirements": { "str": 120, "dex": 300, "int": 100 },
+  "defenseType": "evasion",
+  "notes": "闪电抗刚过线；力量只比技能石需求高 48"
+}

@@ -1,0 +1,19 @@
+Item Class: Belts
+Rarity: Rare
+Rift Lash
+Stygian Vise
+--------
+Requirements:
+Level: 68
+--------
+Item Level: 86
+--------
+Has 1 Abyssal Socket
+--------
++96 to maximum Life
++25 to Strength
++40% to Fire Resistance
++28% to Cold Resistance
++45% to Lightning Resistance
++43% to Chaos Resistance
+--------

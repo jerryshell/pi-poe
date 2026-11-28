@@ -1,0 +1,18 @@
+Item Class: Belts
+Rarity: Rare
+Trek Cord
+Heavy Belt
+--------
+Requirements:
+Level: 68
+--------
+Item Level: 82
+--------
++32 to Strength
+--------
++90 to maximum Life
++45% to Fire Resistance
++30% to Cold Resistance
++19% to Lightning Resistance
++5% increased Movement Speed
+--------

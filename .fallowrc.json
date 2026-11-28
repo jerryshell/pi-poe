@@ -1,0 +1,24 @@
+{
+  "entry": [
+    "cli.ts",
+    ".pi/extensions/poe-glue.ts",
+    "scripts/*.mjs"
+  ],
+  "ignorePatterns": [
+    "vendor/**",
+    ".pi/poe/**"
+  ],
+  "ignoreDependencies": [
+    "typebox",
+    "@earendil-works/pi-ai",
+    "@earendil-works/pi-coding-agent"
+  ],
+  "rules": {
+    "unused-files": "error",
+    "unused-exports": "error",
+    "unused-types": "error"
+  },
+  "duplicates": {
+    "threshold": 5
+  }
+}

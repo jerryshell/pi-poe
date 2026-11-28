@@ -1,0 +1,1137 @@
+/**
+ * poe-glue：Pi 与 Path of Exile 之间的薄胶水层。
+ *
+ * 设计原则：
+ *  1. 不读游戏内存、不注入、不模拟按键；
+ *  2. 物品来自用户主动 Ctrl+C 的剪贴板（GGG overlay 规则允许）；
+ *  3. 数值判断只做「可加减的轴」，其余明确标成未量化，交给 PoB；
+ *  4. 仓库读取依赖一次保存的会话，之后全自动。
+ */
+
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { StringEnum } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
+import { readFile } from "node:fs/promises";
+
+import { parseItem, summarize, looksLikeItem, type ParsedItem } from "../../src/item.ts";
+import { describeBuild, disposalFor, type BuildContext } from "../../src/evaluate.ts";
+import { renderRankSummary, renderRankTable, renderReport, renderTable } from "../../src/format.ts";
+import { priceByName } from "../../src/market.ts";
+import { findItems, resolveCreds, stashItemToText, stashStatus } from "../../src/stash.ts";
+import {
+  clearSession,
+  detectAccount,
+  listCharacters,
+  loadSession,
+  saveSession,
+} from "../../src/session.ts";
+import { countBySlot, syncAll } from "../../src/sync.ts";
+import { compareSlot, compareWith } from "../../src/slot-compare.ts";
+import { SLOT_DEFS, slotDef, slotOfClass, type Slot } from "../../src/slots.ts";
+import {
+  describeAllocated,
+  ensureTree,
+  loadCharacterTree,
+  nodeById,
+  searchMasteries,
+  searchNodes,
+  shortestPath,
+} from "../../src/tree.ts";
+import { readClipboard } from "../../src/clipboard.ts";
+import {
+  addStoredItem,
+  buildPath,
+  clearStoredItems,
+  loadBuildFile,
+  loadStoredItems,
+  loadSync,
+  saveBuildFile,
+  saveSync,
+} from "../../src/store.ts";
+
+const BUILD_TEMPLATE: BuildContext = {
+  name: "角色名",
+  class: "Deadeye",
+  level: 94,
+  league: "Covens",
+  life: 4200,
+  energyShield: 0,
+  resist: { fire: 90, cold: 90, lightning: 76, chaos: -20 },
+  resistCap: { fire: 75, cold: 75, lightning: 75, chaos: -60 },
+  attributes: { str: 160, dex: 300, int: 110 },
+  requirements: { str: 120, dex: 280, int: 100 },
+  defenseType: "evasion",
+  notes: "从游戏面板抄：生命、三抗+混抗、力量/敏捷/智力。抗性要填「已经戴着当前装备」的面板值。",
+};
+
+function oneLine(item: ParsedItem): string {
+  const s = item.stats;
+  const parts: string[] = [];
+  if (s.life) parts.push(`生命 ${s.life > 0 ? "+" : ""}${s.life}`);
+  if (s.energyShield) parts.push(`护盾 ${s.energyShield > 0 ? "+" : ""}${s.energyShield}`);
+  const res = (["fire", "cold", "lightning", "chaos"] as const)
+    .filter((k) => s.res[k] !== 0)
+    .map((k) => `${k[0].toUpperCase()}${s.res[k] > 0 ? "+" : ""}${s.res[k]}`);
+  if (res.length) parts.push(res.join(" "));
+  if (s.moveSpeed) parts.push(`移速 ${s.moveSpeed}%`);
+  return parts.join(" · ") || "无可量化词缀";
+}
+
+function pickByLabel(items: { label: string; raw: string }[], label: string | undefined) {
+  if (!label) return items[0];
+  const needle = label.toLowerCase();
+  return (
+    items.find((i) => i.label.toLowerCase() === needle) ??
+    items.find((i) => i.label.toLowerCase().includes(needle)) ??
+    items.find((i) => parseItem(i.raw).name.toLowerCase().includes(needle))
+  );
+}
+
+export default function (pi: ExtensionAPI) {
+  // === 生命周期 ===
+
+  pi.on("session_start", async (_event, ctx) => {
+    const build = await loadBuildFile(ctx.cwd);
+    const items = await loadStoredItems(ctx.cwd);
+    if (build || items.length > 0) {
+      ctx.ui.setStatus(
+        "poe",
+        `PoE: ${items.length} 件物品${build ? ` · ${build.name ?? "build"}` : ""}`,
+      );
+    }
+  });
+
+  // === 工具：抓取 ===
+
+  pi.registerTool({
+    name: "poe_grab",
+    label: "PoE: 抓取物品",
+    description:
+      "读取系统剪贴板并解析一件 Path of Exile 物品。用户需要在游戏里把鼠标悬停在物品上按 Ctrl+C，然后调用本工具。也可以直接用 text 参数传入物品文本。",
+    promptSnippet: "读取剪贴板里的 PoE 物品文本并解析（Ctrl+C 之后调用）",
+    promptGuidelines: [
+      "Use poe_grab after the user says they copied an item in game (Ctrl+C); it reads the clipboard exactly once.",
+      "Use poe_grab with text= when the user pastes item text directly, instead of asking them to copy it again.",
+    ],
+    parameters: Type.Object({
+      text: Type.Optional(Type.String({ description: "物品文本；省略则读系统剪贴板" })),
+      label: Type.Optional(Type.String({ description: "存档标签，默认用物品名" })),
+    }),
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      let text = params.text?.trim() ?? "";
+      if (!text) {
+        text = await readClipboard();
+      }
+      if (!looksLikeItem(text)) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: "剪贴板里不是 PoE 物品文本。确认游戏内鼠标悬停在物品上按了 Ctrl+C（不是 Ctrl+Alt+C），再试一次；也可以直接把文本贴给我。",
+            },
+          ],
+          details: { ok: false },
+          isError: true,
+        };
+      }
+      const item = parseItem(text);
+      const stored = await addStoredItem(ctx.cwd, item, params.label);
+      return {
+        content: [
+          {
+            type: "text",
+            text: [
+              `已抓取：${summarize(item)}（${item.rarity}）`,
+              `数值：${oneLine(item)}`,
+              item.affixes.open > 0 ? `空词缀位：${item.affixes.open}（可上工艺）` : "空词缀位：无",
+              item.unrecognised.length > 0
+                ? `未量化：${item.unrecognised.join("；")}`
+                : "未量化：无",
+              `存档标签：${stored.label}（共 ${(await loadStoredItems(ctx.cwd)).length} 件）`,
+            ].join("\n"),
+          },
+        ],
+        details: { ok: true, item: { ...item, raw: undefined }, label: stored.label },
+      };
+    },
+  });
+
+  // === 工具：比较 ===
+
+  pi.registerTool({
+    name: "poe_compare",
+    label: "PoE: 换装比较",
+    description:
+      "按槽位比较仓库与背包候选：抗性门槛、属性门槛、生命/护盾/抗性/魔力差值，输出换/不换/看取舍与处置。默认读 poe_sync 的结果，工艺默认只计非混沌。",
+    promptSnippet: "按槽位比较仓库装备，给结论与处置",
+    promptGuidelines: [
+      "Use poe_compare for any equip question; pass slot when the user asks about rings, amulets, jewels or armor.",
+      "Use poe_compare before advising to vendor anything — it returns a disposal suggestion per candidate.",
+      "Jewels have no equipped baseline; poe_compare lists their mods instead of a verdict.",
+    ],
+    parameters: Type.Object({
+      slot: Type.Optional(StringEnum(SLOT_DEFS.map((def) => def.key))),
+      worn: Type.Optional(Type.String({ description: "手动抓取时的基准标签；默认第一件" })),
+      build: Type.Optional(
+        Type.String({ description: "build.json 路径；默认 .pi/poe/build.json" }),
+      ),
+      price: Type.Optional(
+        Type.Boolean({
+          description: "对 unique 查 poe.ninja 价格；默认不查，买入前需要参考价时传 true",
+        }),
+      ),
+      craft: Type.Optional(StringEnum(["none", "free", "all"] as const)),
+      league: Type.Optional(Type.String({ description: "联盟名；默认取 build.json 里的 league" })),
+    }),
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      const buildFile = params.build ? params.build : buildPath(ctx.cwd);
+      let build: BuildContext;
+      try {
+        build = JSON.parse(await readFile(buildFile, "utf8")) as BuildContext;
+      } catch {
+        return {
+          content: [
+            {
+              type: "text",
+              text: [
+                `读不到角色快照：${buildFile}`,
+                '先 poe_build(action="import") 或 poe_build(action="set")。',
+                "没有快照就无法判断是否破抗 / 掉属性。",
+              ].join("\n"),
+            },
+          ],
+          details: { ok: false },
+          isError: true,
+        };
+      }
+
+      const synced = await loadSync(ctx.cwd);
+      const slot = (params.slot ?? "belt") as Slot;
+      const def = slotDef(slot);
+      let wornTexts: string[] = synced?.worn?.[slot] ?? [];
+      let candidateTexts: string[] = synced?.candidates?.[slot] ?? [];
+
+      // 手动抓取的物品并入同槽位候选；没有同步数据时它们就是全部候选
+      const stored = await loadStoredItems(ctx.cwd);
+      const storedForSlot = stored.filter(
+        (entry) => slotOfClass(parseItem(entry.raw).itemClass) === slot,
+      );
+      if (candidateTexts.length === 0) {
+        const wornStored = pickByLabel(stored, params.worn);
+        if (wornStored) {
+          wornTexts = [wornStored.raw];
+          candidateTexts = stored.filter((entry) => entry !== wornStored).map((entry) => entry.raw);
+        }
+      } else if (storedForSlot.length > 0) {
+        candidateTexts = [...candidateTexts, ...storedForSlot.map((entry) => entry.raw)];
+      }
+
+      if (candidateTexts.length === 0) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `没有${def.label}候选。先 poe_sync()，或在游戏内 Ctrl+C 后 poe_grab。`,
+            },
+          ],
+          details: { ok: false },
+          isError: true,
+        };
+      }
+
+      const candidates = candidateTexts.map(parseItem);
+
+      // 珠宝等没有装备基线的槽位：列出词缀，不给换装结论
+      if (wornTexts.length === 0) {
+        const lines = [`## ${def.label}候选（无装备基线）`, ""];
+        for (const item of candidates.slice(0, 30)) {
+          const mods = item.mods.map((mod) => mod.text).join("；");
+          lines.push(
+            `- **${item.name || item.baseType}** · ${item.baseType} · iLvl ${item.itemLevel ?? "?"}：${mods}`,
+          );
+        }
+        if (candidates.length > 30) lines.push("", `（只列前 30 条，共 ${candidates.length} 条）`);
+        lines.push("", "没有在戴的同槽位装备，无法做差值；按词缀与当前主技能匹配度判断。");
+        return {
+          content: [{ type: "text", text: lines.join("\n") }],
+          details: { ok: true, slot, total: candidates.length, mode: "list" },
+        };
+      }
+
+      const { worn: wornItems, results: sorted } = compareWith(wornTexts, candidateTexts, build, {
+        craft: (params.craft ?? "free") as "none" | "free" | "all",
+      });
+
+      const league = params.league ?? build.league;
+      // 只有付费仓库页账号才可能上架，免费账号查价没有意义
+      // 免费账号也能买入（含 Instant Buyout），付费页只影响能否上架
+      const canList = synced?.premiumTabs === true;
+      const wantPrice = params.price === true;
+      if (wantPrice && league) {
+        for (const result of sorted) {
+          if (result.item.rarity.toLowerCase() !== "unique") continue;
+          try {
+            const price = await priceByName(result.item.name, league);
+            if (!price) continue;
+            result.price = price;
+            result.disposal = disposalFor(result.verdict, price);
+          } catch (error) {
+            result.warnings.push(`查价失败：${(error as Error).message}`);
+          }
+        }
+      }
+
+      if (!canList) {
+        for (const result of sorted) {
+          result.disposal = disposalFor(result.verdict, result.price ?? null, false);
+        }
+      }
+
+      const headline = sorted
+        .slice(0, 6)
+        .map((result) => `${result.item.name || result.item.baseType}：${result.verdict}`)
+        .join("；");
+
+      const body =
+        wornItems.length === 1
+          ? renderReport(wornItems[0], sorted, build)
+          : [
+              `## ${def.label}比较`,
+              "",
+              `基准：${wornItems.map((item) => item.name || item.baseType).join(" / ")}（逐条取更合适的槽位）`,
+              "",
+              renderRankSummary(sorted),
+              "",
+              renderTable(sorted),
+            ].join("\n");
+
+      return {
+        content: [
+          {
+            type: "text",
+            text: `结论：${headline}\n\n${candidates.length > 2 ? `${renderRankSummary(sorted)}\n\n` : ""}${body}`,
+          },
+        ],
+        details: {
+          ok: true,
+          slot,
+          build,
+          worn: wornItems.map((item) => item.name),
+          results: sorted.map((result) => ({
+            name: result.item.name,
+            baseType: result.item.baseType,
+            verdict: result.verdict,
+            gates: result.gates,
+            warnings: result.warnings,
+            disposal: result.disposal,
+            dLife: result.dLife,
+            dEs: result.dEs,
+          })),
+        },
+      };
+    },
+  });
+
+  // === 工具：角色快照 ===
+
+  pi.registerTool({
+    name: "poe_build",
+    label: "PoE: 角色快照",
+    description:
+      "读取、导入或写入角色快照（生命、护盾、抗性、属性需求）。import 通过 headless PoB 直接拉取账号下的角色，不需要手抄面板数字。",
+    promptSnippet: "导入或读取角色快照（生命/抗性）",
+    promptGuidelines: [
+      'Use poe_build(action="import") first when the user gives an account and character name; it fills Life, ES and resistances from PoB.',
+      'Use poe_build(action="template") only when import is unavailable and the user must type panel values.',
+    ],
+    parameters: Type.Object({
+      action: StringEnum(["get", "set", "template", "import"] as const),
+      json: Type.Optional(Type.String({ description: "action=set 时的 BuildContext JSON 字符串" })),
+      account: Type.Optional(
+        Type.String({ description: "PoE 账号名，可含 #1234；默认取 POE_ACCOUNT" }),
+      ),
+      character: Type.Optional(
+        Type.String({ description: "角色名（区分大小写）；省略则先列出该账号下的角色" }),
+      ),
+      realm: Type.Optional(StringEnum(["pc", "xbox", "sony"] as const)),
+    }),
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      if (params.action === "template") {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `填好数值后调用 poe_build(action="set", json=...)：\n\n${JSON.stringify(BUILD_TEMPLATE, null, 2)}`,
+            },
+          ],
+          details: { template: BUILD_TEMPLATE },
+        };
+      }
+      if (params.action === "get") {
+        const build = await loadBuildFile(ctx.cwd);
+        if (!build) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: '还没有角色快照。优先用 poe_build(action="import", character="角色名")。',
+              },
+            ],
+            details: { ok: false },
+            isError: true,
+          };
+        }
+        return {
+          content: [
+            {
+              type: "text",
+              text: `${describeBuild(build)}
+
+${JSON.stringify(build, null, 2)}`,
+            },
+          ],
+          details: { build },
+        };
+      }
+
+      if (params.action === "import") {
+        const session = await loadSession(ctx.cwd);
+        const account = params.account ?? session?.account ?? process.env.POE_ACCOUNT;
+        if (!account) {
+          return {
+            content: [{ type: "text", text: "需要账号名：传 account，或设置 POE_ACCOUNT。" }],
+            details: { ok: false },
+            isError: true,
+          };
+        }
+        const realm = params.realm ?? "pc";
+        const callPob = async (tool: string, args: Record<string, unknown>) => {
+          const result = await ctx.executeTool(`mcp__poe_pob__${tool}`, args);
+          const text = (result.content ?? [])
+            .map((item) => (item.type === "text" ? item.text : ""))
+            .join("\n")
+            .trim();
+          if (result.isError) {
+            const detail = text || JSON.stringify(result).slice(0, 600);
+            throw new Error(`${tool}: ${detail.replace(/^Error:\s*/, "")}`);
+          }
+          return text;
+        };
+
+        try {
+          if (!params.character) {
+            const list = await callPob("lua_list_characters", { account_name: account, realm });
+            const empty = list.trim().length === 0;
+            return {
+              content: [
+                {
+                  type: "text",
+                  text: empty
+                    ? `账号 ${account} 没有返回角色。可能是角色设为私密：在官网隐私设置中公开角色，或设置 POE_SESSID（启动器会转成 POE_SESSION_ID）。`
+                    : `账号 ${account} 下的角色：
+
+${list}
+
+选定后：poe_build(action="import", character="角色名")`,
+                },
+              ],
+              details: { ok: true, characters: list },
+            };
+          }
+
+          const report = await callPob("lua_import_character", {
+            account_name: account,
+            character_name: params.character,
+            realm,
+          });
+          const info = await callPob("lua_get_build_info", {});
+          let statsText = await callPob("lua_get_stats", { category: "all" });
+          for (let attempt = 0; attempt < 3 && !/^Life:/m.test(statsText); attempt += 1) {
+            await new Promise((resolve) => setTimeout(resolve, 1200));
+            statsText = await callPob("lua_get_stats", { category: "all" });
+          }
+          let mainSkill: string | undefined;
+          try {
+            const setup = await callPob("get_skill_setup", {});
+            mainSkill = setup.match(/Active Skills:\s*(.+)/)?.[1]?.trim();
+          } catch {
+            /* 主技能拿不到不影响导入 */
+          }
+
+          // 同一组数字有两种呈现：stats 的 `Life: 2853` 与导入报告的 `| Life | 2,853 |`。
+          // stats 拿不到时才用报告补位，避免读到报告里「导入前」那一列。
+          const stats = new Map<string, number>();
+          const remember = (key: string, value: string) => {
+            const n = Number(value.replace(/[,\s]/g, ""));
+            if (Number.isFinite(n) && !stats.has(key)) stats.set(key, n);
+          };
+          for (const source of [statsText, report]) {
+            for (const line of source.split("\n")) {
+              const plain = line.match(/^\s*([A-Za-z0-9_]+):\s*(-?[\d,.]+)\s*$/);
+              if (plain) remember(plain[1], plain[2]);
+              const row = line.match(/^\s*\|\s*([A-Za-z0-9_]+)\s*\|\s*(-?[\d,.]+)/);
+              if (row) remember(row[1], row[2]);
+            }
+          }
+          const life = stats.get("Life");
+          if (life == null) {
+            const snippet = statsText.slice(0, 160).replace(/\s+/g, " ");
+            throw new Error(`PoB 没有返回 Life，导入未完成。stats 输出：${snippet || "（空）"}`);
+          }
+
+          const field = (key: string) =>
+            info.match(new RegExp(`^${key}:\\s*(.+)$`, "m"))?.[1]?.trim();
+          const previous = await loadBuildFile(ctx.cwd);
+          const build: BuildContext = {
+            ...previous,
+            name: params.character,
+            attributes: undefined,
+            requirements: undefined,
+            class: field("Class") ?? previous?.class,
+            level: Number(field("Level")) || previous?.level,
+            mainSkill,
+            lifeRegen: stats.get("LifeRegen"),
+            life,
+            energyShield: stats.get("EnergyShield") ?? 0,
+            resist: {
+              fire: stats.get("FireResist") ?? 0,
+              cold: stats.get("ColdResist") ?? 0,
+              lightning: stats.get("LightningResist") ?? 0,
+              chaos: stats.get("ChaosResist") ?? 0,
+            },
+            notes:
+              "由 PoB 角色导入生成。属性与技能石需求未导入，换装时用 compare_items 检查 warnings。",
+          };
+          await saveBuildFile(ctx.cwd, build);
+          ctx.ui.setStatus("poe", `PoE: ${build.name}`);
+
+          return {
+            content: [
+              {
+                type: "text",
+                text: [
+                  `已导入：${build.name}（${build.class ?? "?"} ${build.level ?? "?"}${build.mainSkill ? ` · ${build.mainSkill}` : ""}）`,
+                  `生命 ${build.life} · 护盾 ${build.energyShield ?? 0} · 火 ${build.resist.fire} / 冰 ${build.resist.cold} / 电 ${build.resist.lightning} / 混 ${build.resist.chaos}`,
+                  "未导入：属性与技能石需求。换装后用 compare_items 看 warnings。",
+                  `已保存到 ${buildPath(ctx.cwd)}`,
+                ].join("\n"),
+              },
+            ],
+            details: { ok: true, build },
+          };
+        } catch (error) {
+          const message = (error as Error).message;
+          const hint = /unknown tool|not found/i.test(message)
+            ? "（PoB MCP 未连接：先 bun cli.ts pob，再在项目内重启 pi）"
+            : "";
+          return {
+            content: [{ type: "text", text: `导入失败：${message}${hint}` }],
+            details: { ok: false },
+            isError: true,
+          };
+        }
+      }
+
+      if (!params.json) {
+        return {
+          content: [{ type: "text", text: "action=set 需要 json 参数（BuildContext JSON）。" }],
+          details: { ok: false },
+          isError: true,
+        };
+      }
+      let build: BuildContext;
+      try {
+        build = JSON.parse(params.json) as BuildContext;
+      } catch (error) {
+        return {
+          content: [{ type: "text", text: `JSON 解析失败：${(error as Error).message}` }],
+          details: { ok: false },
+          isError: true,
+        };
+      }
+      if (typeof build.life !== "number" || !build.resist) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: "BuildContext 至少需要 life（数字）和 resist（fire/cold/lightning/chaos）。",
+            },
+          ],
+          details: { ok: false },
+          isError: true,
+        };
+      }
+      await saveBuildFile(ctx.cwd, build);
+      ctx.ui.setStatus("poe", `PoE: ${build.name ?? "build"}`);
+      return {
+        content: [
+          {
+            type: "text",
+            text: `已保存到 ${buildPath(ctx.cwd)}
+${describeBuild(build)}`,
+          },
+        ],
+        details: { ok: true, build },
+      };
+    },
+  });
+
+  // === 工具：仓库 ===
+
+  pi.registerTool({
+    name: "poe_stash",
+    label: "PoE: 仓库统计",
+    description:
+      "按槽位统计仓库：数量、按 tab 分布、iLvl 排行，或与当前装备排序。需要已保存的会话；slot 默认 belt。",
+    promptSnippet: "按槽位统计或排序仓库物品",
+    promptGuidelines: [
+      'Use poe_stash(action="list", slot=...) when the user asks what is in the stash for a slot.',
+      'Use poe_stash(action="rank", slot=...) to rank stash items against the equipped one.',
+    ],
+    parameters: Type.Object({
+      action: StringEnum(["status", "count", "list", "rank"] as const),
+      slot: Type.Optional(StringEnum(SLOT_DEFS.map((def) => def.key))),
+      league: Type.Optional(Type.String({ description: "联盟名；默认 POE_LEAGUE" })),
+      tab: Type.Optional(Type.String({ description: "tab 名正则，例如 腰带|dump" })),
+      all: Type.Optional(Type.Boolean({ description: "已废弃，保留兼容" })),
+      worn: Type.Optional(Type.String({ description: "rank 时的基准标签；默认用同步缓存" })),
+    }),
+    async execute(_toolCallId, params, _signal, onUpdate, ctx) {
+      const status = await stashStatus(ctx.cwd);
+      if (params.action === "status" || !status.hasSession) {
+        const synced = await loadSync(ctx.cwd);
+        return {
+          content: [
+            {
+              type: "text",
+              text: [
+                `会话：${status.hasSession ? "已保存" : "未保存"}（来源：${status.source ?? "无"}）`,
+                `账号：${status.account ?? "未知"}`,
+                `仓库：${status.hasSession ? "可用" : "不可用"}`,
+                synced
+                  ? `上次同步：${synced.character} ${synced.level} 级 · ${synced.syncedAt}`
+                  : "上次同步：无",
+                status.hasSession
+                  ? "get-stash-items 不在官方文档内，接口可能随时失效。"
+                  : '缺少会话：先 poe_auth(action="set", sessid=...)，只需一次。',
+              ].join("\n"),
+            },
+          ],
+          details: { status },
+        };
+      }
+
+      const league = params.league ?? status.league ?? (await loadSync(ctx.cwd))?.league;
+      if (!league) {
+        return {
+          content: [{ type: "text", text: "缺联盟名：传 league，或先 poe_sync()。" }],
+          details: { ok: false },
+          isError: true,
+        };
+      }
+
+      const slot = (params.slot ?? "belt") as Slot;
+      const def = slotDef(slot);
+      const tabPattern = params.tab ? new RegExp(params.tab, "i") : undefined;
+
+      let found: Awaited<ReturnType<typeof findItems>>;
+      try {
+        const creds = await resolveCreds(ctx.cwd);
+        found = await findItems(league, {
+          creds,
+          slot,
+          tabPattern,
+          onProgress: (done, total, tab) =>
+            onUpdate?.({
+              content: [{ type: "text", text: `扫描 ${done}/${total} ${tab}` }],
+              details: {},
+            }),
+        });
+      } catch (error) {
+        return {
+          content: [{ type: "text", text: `仓库读取失败：${(error as Error).message}` }],
+          details: { ok: false },
+          isError: true,
+        };
+      }
+
+      const items = found.items;
+      const byTab = new Map<string, number>();
+      for (const item of items) byTab.set(item.tab, (byTab.get(item.tab) ?? 0) + 1);
+
+      if (params.action === "rank") {
+        const build = await loadBuildFile(ctx.cwd);
+        if (!build) {
+          return {
+            content: [{ type: "text", text: '排序需要角色快照：先 poe_build(action="import")。' }],
+            details: { ok: false },
+            isError: true,
+          };
+        }
+        const synced = await loadSync(ctx.cwd);
+        const stored = await loadStoredItems(ctx.cwd);
+        const wornTexts =
+          synced?.worn?.[slot] ??
+          (pickByLabel(stored, params.worn)?.raw ? [pickByLabel(stored, params.worn)!.raw] : []);
+        if (wornTexts.length === 0) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: `没有可用的${def.label}基线：先 poe_sync()，或 poe_grab 当前装备。`,
+              },
+            ],
+            details: { ok: false },
+            isError: true,
+          };
+        }
+        const { results } = compareWith(
+          wornTexts,
+          items.map((item) => stashItemToText(item, def.itemClass)),
+          build,
+        );
+        return {
+          content: [
+            {
+              type: "text",
+              text: `仓库 ${def.label} ${items.length} 条（${league}），基准：${wornTexts.length} 件在戴装备\n\n${renderRankTable(results, 12)}`,
+            },
+          ],
+          details: { ok: true, league, slot, total: items.length },
+        };
+      }
+
+      const lines = [
+        `## 仓库${def.label}：${items.length} 条（扫了 ${found.tabs} 个 tab，${league}）`,
+        "",
+        ...[...byTab.entries()]
+          .toSorted((a, b) => b[1] - a[1])
+          .map(([tab, count]) => `- ${tab}：${count} 条`),
+      ];
+      if (params.action === "list") {
+        lines.push("", "按 iLvl 降序：");
+        for (const item of [...items]
+          .toSorted((a, b) => (b.ilvl ?? 0) - (a.ilvl ?? 0))
+          .slice(0, 30)) {
+          lines.push(
+            `- [${item.tab}] ${item.name && item.name !== item.baseType ? `${item.name} · ` : ""}${item.typeLine || item.baseType} · iLvl ${item.ilvl ?? "?"}`,
+          );
+        }
+      }
+
+      return {
+        content: [{ type: "text", text: lines.join("\n") }],
+        details: {
+          ok: true,
+          league,
+          slot,
+          tabs: found.tabs,
+          total: items.length,
+          byTab: Object.fromEntries(byTab),
+        },
+      };
+    },
+  });
+
+  // === 工具：会话 ===
+
+  pi.registerTool({
+    name: "poe_auth",
+    label: "PoE: 会话",
+    description:
+      "保存或检查 POESESSID。保存一次后，仓库读取与角色同步都不再需要手动操作。会话写入 .pi/poe/session.json。",
+    promptSnippet: "保存或检查 PoE 会话（POESESSID）",
+    promptGuidelines: [
+      'Use poe_auth(action="set") when the user provides a POESESSID, then never ask for it again.',
+      'Use poe_auth(action="status") to check whether stash access is available.',
+    ],
+    parameters: Type.Object({
+      action: StringEnum(["status", "set", "clear"] as const),
+      sessid: Type.Optional(Type.String({ description: "POESESSID，32 位十六进制" })),
+      account: Type.Optional(Type.String({ description: "账号名，可省略" })),
+    }),
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      if (params.action === "status") {
+        const status = await stashStatus(ctx.cwd);
+        const synced = await loadSync(ctx.cwd);
+        return {
+          content: [
+            {
+              type: "text",
+              text: [
+                `会话：${status.hasSession ? "已保存" : "未保存"}（来源：${status.source ?? "无"}）`,
+                `账号：${status.account ?? "未知"}`,
+                `仓库：${status.hasSession ? "可用" : "不可用"}`,
+                synced
+                  ? `上次同步：${synced.character} ${synced.level} 级 · ${Object.values(synced.candidates).reduce((n, list) => n + (list?.length ?? 0), 0)} 条候选 · ${synced.syncedAt}`
+                  : "上次同步：无",
+              ].join("\n"),
+            },
+          ],
+          details: { ok: true, status, synced: Boolean(synced) },
+        };
+      }
+
+      if (params.action === "clear") {
+        await clearSession(ctx.cwd);
+        return {
+          content: [{ type: "text", text: "已删除 .pi/poe/session.json" }],
+          details: { ok: true },
+        };
+      }
+
+      if (!params.sessid) {
+        return {
+          content: [{ type: "text", text: "action=set 需要 sessid 参数。" }],
+          details: { ok: false },
+          isError: true,
+        };
+      }
+      const sessid = params.sessid.trim();
+      const account = params.account ?? (await detectAccount(sessid)) ?? undefined;
+      await saveSession(ctx.cwd, sessid, account);
+      try {
+        const characters = await listCharacters(sessid, account);
+        const preview = characters
+          .slice(0, 8)
+          .map((c) => `${c.name}(${c.level})`)
+          .join("、");
+        return {
+          content: [
+            {
+              type: "text",
+              text: `会话已保存。读到 ${characters.length} 个角色：${preview || "无"}\n下一步：poe_sync()`,
+            },
+          ],
+          details: { ok: true, characters: characters.length },
+        };
+      } catch (error) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `会话已保存，但校验失败：${(error as Error).message}。可直接试 poe_sync()。`,
+            },
+          ],
+          details: { ok: true, warning: true },
+        };
+      }
+    },
+  });
+
+  // === 工具：同步 ===
+
+  pi.registerTool({
+    name: "poe_sync",
+    label: "PoE: 一键同步",
+    description:
+      "用已保存的会话同步角色、当前装备、仓库与背包候选，并直接给出可换清单。之后 poe_compare 可省略参数。",
+    promptSnippet: "同步角色与仓库/背包候选，并给出结论",
+    promptGuidelines: [
+      "Use poe_sync at the start of any stash or belt question; it removes clipboard work.",
+      "Use poe_sync(force=true) only when the stash changed and the cache is stale.",
+    ],
+    parameters: Type.Object({
+      character: Type.Optional(Type.String({ description: "角色名；默认取该联盟等级最高的角色" })),
+      league: Type.Optional(Type.String({ description: "联盟名；默认取角色所在联盟" })),
+      force: Type.Optional(Type.Boolean({ description: "忽略 15 分钟缓存重新扫描" })),
+      skipStash: Type.Optional(Type.Boolean({ description: "只同步角色装备" })),
+    }),
+    async execute(_toolCallId, params, _signal, onUpdate, ctx) {
+      try {
+        const state = await syncAll({
+          cwd: ctx.cwd,
+          character: params.character,
+          league: params.league,
+          force: params.force,
+          skipStash: params.skipStash,
+          onProgress: (done, total, tab) =>
+            onUpdate?.({
+              content: [{ type: "text", text: `扫描 ${done}/${total} ${tab}` }],
+              details: {},
+            }),
+        });
+        await saveSync(ctx.cwd, state);
+
+        const rows = countBySlot(state);
+        const lines = [
+          `已同步：${state.character}（${state.klass} ${state.level} 级，${state.league}）`,
+          `扫描 ${state.stashTabs ?? 0} 个 tab · 付费仓库页：${state.premiumTabs ? "有" : "无"} · 背包：${state.bagItems ?? 0} 件成品、${state.bagBases ?? 0} 件底子、${state.bagUnidentified ?? 0} 件未鉴定`,
+          ...rows.map(
+            (row) =>
+              `- ${row.label}：仓库 ${row.candidates} 条${row.worn > 0 ? `，在戴 ${row.worn}` : ""}`,
+          ),
+        ];
+
+        const build = await loadBuildFile(ctx.cwd);
+        const slot = rows.find((row) => row.candidates > 0 && row.worn > 0)?.slot;
+        if (build && slot) {
+          const { results } = compareSlot(state, slot, build);
+          lines.push("", renderRankSummary(results), "", renderRankTable(results, 5));
+        } else if (!build) {
+          lines.push("", '还没有角色快照：先 poe_build(action="import")，再 poe_compare()。');
+        }
+
+        return {
+          content: [{ type: "text", text: lines.join("\n") }],
+          details: { ok: true, state },
+        };
+      } catch (error) {
+        return {
+          content: [{ type: "text", text: `同步失败：${(error as Error).message}` }],
+          details: { ok: false },
+          isError: true,
+        };
+      }
+    },
+  });
+
+  // === 工具：天赋 ===
+
+  pi.registerTool({
+    name: "poe_tree",
+    label: "PoE: 天赋查询",
+    description:
+      "查询官方天赋树数据：按关键词搜索节点或专精，查看节点 ID/名字，或列出当前角色已分配的关键节点与专精。",
+    promptSnippet: "查询天赋节点、专精或当前角色天赋",
+    promptGuidelines: [
+      "Use poe_tree before making any talent or mastery claim; never rely on memory for node stats.",
+      'Use poe_tree(action="mine") to see the character\'s allocated notables and masteries by name.',
+    ],
+    parameters: Type.Object({
+      action: StringEnum(["search", "node", "mastery", "mine", "path", "power", "plan"] as const),
+      query: Type.Optional(Type.String({ description: "关键词、节点名或节点 ID" })),
+      type: Type.Optional(StringEnum(["notable", "keystone", "mastery", "ascendancy"] as const)),
+      from: Type.Optional(Type.String({ description: "path 的起点（ID 或名字）" })),
+      to: Type.Optional(Type.String({ description: "path 的终点（ID 或名字）" })),
+      targets: Type.Optional(Type.Array(Type.String(), { description: "plan 的目标节点 ID 列表" })),
+      mode: Type.Optional(StringEnum(["combined", "offence", "defence"] as const)),
+    }),
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      const data = await ensureTree(ctx.cwd);
+
+      if (params.action === "mine") {
+        const character = await loadCharacterTree(ctx.cwd);
+        if (!character) {
+          return {
+            content: [
+              { type: "text", text: "没有角色天赋数据：先 bun cli.ts tree --character <名字>。" },
+            ],
+            details: { ok: false },
+            isError: true,
+          };
+        }
+        const described = describeAllocated(
+          data,
+          character.hashes,
+          character.mastery_effects ?? {},
+        );
+        const key = described.nodes.filter(
+          (node) => node.kind === "keystone" || node.kind === "notable",
+        );
+        const lines = [
+          `角色：${character.character ?? "?"}（${character.hashes.length} 点）`,
+          "",
+          "关键节点：",
+          ...key.map((node) => `- ${node.name}：${node.stats.join("；")}`),
+          "",
+          "专精：",
+          ...described.masteries.map((entry) => `- ${entry.category}：${entry.stats.join("；")}`),
+        ];
+        return {
+          content: [{ type: "text", text: lines.join("\n") }],
+          details: { ok: true, nodes: key.length },
+        };
+      }
+
+      const callPob = async (tool: string, args: Record<string, unknown>) => {
+        const result = await ctx.executeTool(`mcp__poe_pob__${tool}`, args);
+        const text = (result.content ?? [])
+          .map((item) => (item.type === "text" ? item.text : ""))
+          .join("\n")
+          .trim();
+        if (result.isError) throw new Error(text || `${tool} 失败`);
+        return text;
+      };
+
+      if (params.action === "path") {
+        if (!params.from || !params.to) {
+          return {
+            content: [{ type: "text", text: "path 需要 from 与 to。" }],
+            details: { ok: false },
+            isError: true,
+          };
+        }
+        const resolve = (key: string) =>
+          /^\d+$/.test(key)
+            ? nodeById(data, key)
+            : (searchNodes(data, key, { limit: 1 })[0] ?? null);
+        const from = resolve(params.from);
+        const to = resolve(params.to);
+        if (!from || !to) {
+          return {
+            content: [{ type: "text", text: "找不到起点或终点。" }],
+            details: { ok: false },
+            isError: true,
+          };
+        }
+        // 有已载入 build 时用 PoB 的路径（会绕开已分配节点），否则本地 BFS
+        try {
+          const text = await callPob("find_path_to_node", {
+            target_node_id: String(to.id),
+            from_node_id: String(from.id),
+          });
+          if (text.trim())
+            return { content: [{ type: "text", text }], details: { ok: true, source: "pob" } };
+          throw new Error("PoB 返回空路径");
+        } catch {
+          const path = shortestPath(data, from.id, to.id);
+          if (!path) {
+            return {
+              content: [{ type: "text", text: "两点之间没有路径。" }],
+              details: { ok: false },
+              isError: true,
+            };
+          }
+          const lines = [`${from.name} → ${to.name}：${path.length - 1} 步`];
+          for (const id of path) {
+            const hit = nodeById(data, id);
+            if (hit) lines.push(`- #${hit.id} [${hit.kind}] ${hit.name}`);
+          }
+          return {
+            content: [{ type: "text", text: lines.join("\n") }],
+            details: { ok: true, source: "local" },
+          };
+        }
+      }
+
+      if (params.action === "power") {
+        try {
+          const text = await callPob("get_node_power", {
+            mode: params.mode ?? "combined",
+            filter: "unallocated",
+          });
+          return { content: [{ type: "text", text: text.slice(0, 3000) }], details: { ok: true } };
+        } catch (error) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: `需要先载入 build：poe_build(action="import")。${(error as Error).message}`,
+              },
+            ],
+            details: { ok: false },
+            isError: true,
+          };
+        }
+      }
+
+      if (params.action === "plan") {
+        if (!params.targets || params.targets.length === 0) {
+          return {
+            content: [{ type: "text", text: "plan 需要 targets（节点 ID 列表）。" }],
+            details: { ok: false },
+            isError: true,
+          };
+        }
+        try {
+          const text = await callPob("plan_tree_paths", { target_node_ids: params.targets });
+          return { content: [{ type: "text", text: text.slice(0, 3000) }], details: { ok: true } };
+        } catch (error) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: `需要先载入 build：poe_build(action="import")。${(error as Error).message}`,
+              },
+            ],
+            details: { ok: false },
+            isError: true,
+          };
+        }
+      }
+
+      if (!params.query) {
+        return {
+          content: [{ type: "text", text: "需要 query：关键词、节点名或节点 ID。" }],
+          details: { ok: false },
+          isError: true,
+        };
+      }
+
+      if (params.action === "node") {
+        const hit = /^\d+$/.test(params.query)
+          ? nodeById(data, params.query)
+          : (searchNodes(data, params.query, { limit: 1 })[0] ?? null);
+        return {
+          content: [
+            {
+              type: "text",
+              text: hit
+                ? `#${hit.id} [${hit.kind}] ${hit.name}：${hit.stats.join("；")}`
+                : "没有找到该节点。",
+            },
+          ],
+          details: { ok: Boolean(hit), hit },
+        };
+      }
+
+      if (params.action === "mastery") {
+        const hits = searchMasteries(data, params.query, 20);
+        return {
+          content: [
+            {
+              type: "text",
+              text: hits.length
+                ? hits.map((hit) => `[${hit.category}] ${hit.stats.join("；")}`).join("\n")
+                : "没有匹配的专精。",
+            },
+          ],
+          details: { ok: hits.length > 0, hits: hits.length },
+        };
+      }
+
+      const hits = searchNodes(data, params.query, { type: params.type, limit: 15 });
+      return {
+        content: [
+          {
+            type: "text",
+            text: hits.length
+              ? hits
+                  .map((hit) => `#${hit.id} [${hit.kind}] ${hit.name}：${hit.stats.join("；")}`)
+                  .join("\n")
+              : "没有匹配节点。",
+          },
+        ],
+        details: { ok: hits.length > 0, hits: hits.length },
+      };
+    },
+  });
+
+  // === 命令 ===
+
+  pi.registerCommand("poe", {
+    description: "查看 / 清空 PoE 状态（items、build）",
+    handler: async (args, ctx) => {
+      const sub = (args ?? "").trim();
+      if (sub === "clear") {
+        await clearStoredItems(ctx.cwd);
+        ctx.ui.notify("已清空 .pi/poe/items.json", "info");
+        return;
+      }
+      const items = await loadStoredItems(ctx.cwd);
+      const build = await loadBuildFile(ctx.cwd);
+      const status = await stashStatus(ctx.cwd);
+      const synced = await loadSync(ctx.cwd);
+      const lines = [
+        `会话：${status.hasSession ? "已保存" : "未保存"}`,
+        `物品：${items.length} 件${items.length ? ` — ${items.map((i) => i.label).join("、")}` : ""}`,
+        build ? `Build：${describeBuild(build)}` : "Build：未配置（poe_build action=import）",
+        synced
+          ? `同步：${synced.character} · ${Object.values(synced.candidates).reduce((n, list) => n + (list?.length ?? 0), 0)} 条候选`
+          : "同步：无",
+      ];
+      ctx.ui.notify(lines.join("\n"), "info");
+    },
+  });
+}

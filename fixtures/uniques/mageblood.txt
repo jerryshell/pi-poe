@@ -1,0 +1,21 @@
+Item Class: Belts
+Rarity: Unique
+Mageblood
+Heavy Belt
+--------
+Requirements:
+Level: 44
+--------
+Item Level: 85
+--------
++35 to Strength
+--------
++94 to maximum Life
++45% to Fire Resistance
++45% to Cold Resistance
++45% to Lightning Resistance
+--------
+Magic Utility Flasks applied to you have 25% increased Effect
+Leftmost 3 Magic Utility Flasks constantly apply their Flask Effects to you
+Magic Utility Flasks cannot be Used
+--------

@@ -1,0 +1,15 @@
+# 依赖与本地运行时
+node_modules/
+vendor/
+
+# 会话、角色快照、缓存（含 POESESSID，绝不入库）
+.pi/poe/
+
+# 本地环境与日志
+.env
+.env.*
+*.log
+*.msi
+Thumbs.db
+.DS_Store
+dist/

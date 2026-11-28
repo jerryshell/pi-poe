@@ -1,0 +1,308 @@
+/**
+ * 仓库读取。
+ *
+ * 使用 `character-window/get-stash-items`，不在 GGG API Reference 内（ToS 7i）。
+ * 凭据来自 src/session.ts：环境变量或 .pi/poe/session.json。
+ * 关闭方式：POE_DISABLE_STASH=1。
+ *
+ * 自动化取舍：默认扫描全部 tab，节流 0.6 秒，按 tab 缓存 15 分钟。
+ */
+
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { cacheRoot } from "./market.ts";
+import { loadSession, type RawMod } from "./session.ts";
+import { slotOf, type Slot } from "./slots.ts";
+
+const BASE = "https://www.pathofexile.com";
+const TAB_TTL_MS = 15 * 60 * 1000;
+const THROTTLE_MS = 600;
+const MAX_TABS = 120;
+
+// === 类型 ===
+
+interface StashCreds {
+  sessid: string;
+  account?: string;
+}
+
+interface StashTab {
+  index: number;
+  id: string;
+  name: string;
+  type: string;
+  parent?: string;
+}
+
+/** 词缀统一成文本行；不做这一步就会渲染成 "[object Object]"。 */
+export function modLines(mods?: RawMod[] | null): string[] | undefined {
+  if (!mods || mods.length === 0) return undefined;
+  const lines = mods
+    .map((mod) => (typeof mod === "string" ? mod : (mod?.description ?? mod?.text ?? "")))
+    .map((line) => line.trim())
+    .filter(Boolean);
+  return lines.length > 0 ? lines : undefined;
+}
+
+export interface StashItem {
+  name: string;
+  typeLine: string;
+  baseType: string;
+  frameType: number;
+  ilvl?: number;
+  icon?: string;
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+  tab: string;
+  implicitMods?: string[];
+  explicitMods?: string[];
+  craftedMods?: string[];
+  fracturedMods?: string[];
+  enchantMods?: string[];
+  utilityMods?: string[];
+  corrupted?: boolean;
+}
+
+interface RawTab {
+  n: string;
+  i: number;
+  id: string;
+  type: string;
+  children?: RawTab[];
+}
+
+interface RawItem {
+  name?: string;
+  typeLine?: string;
+  baseType?: string;
+  frameType?: number;
+  ilvl?: number;
+  icon?: string;
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+  implicitMods?: RawMod[];
+  explicitMods?: RawMod[];
+  craftedMods?: RawMod[];
+  fracturedMods?: RawMod[];
+  enchantMods?: RawMod[];
+  utilityMods?: RawMod[];
+  corrupted?: boolean;
+}
+
+// === 状态 ===
+
+export async function stashStatus(cwd = process.cwd()) {
+  const session = await loadSession(cwd);
+  return {
+    enabled: process.env.POE_DISABLE_STASH !== "1",
+    hasSession: Boolean(session),
+    account: session?.account ?? process.env.POE_ACCOUNT ?? null,
+    league: process.env.POE_LEAGUE ?? null,
+    source: session?.source ?? null,
+  };
+}
+
+export async function resolveCreds(
+  cwd = process.cwd(),
+  override?: StashCreds,
+): Promise<StashCreds> {
+  if (process.env.POE_DISABLE_STASH === "1")
+    throw new Error("仓库读取已通过 POE_DISABLE_STASH=1 关闭");
+  if (override?.sessid) return override;
+  const session = await loadSession(cwd);
+  if (!session?.sessid) {
+    throw new Error("缺少会话：先运行 poe_auth，或设置 POE_SESSID");
+  }
+  return { sessid: session.sessid, account: session.account ?? process.env.POE_ACCOUNT };
+}
+
+function ua(): string {
+  const contact = process.env.POE_CONTACT ?? "local";
+  return `OAuth pi-poe/0.1 (contact: ${contact})`;
+}
+
+async function request(creds: StashCreds, league: string, tabIndex: number): Promise<any> {
+  const params = new URLSearchParams({ league, tabIndex: String(tabIndex), tabs: "1" });
+  if (creds.account) params.set("accountName", creds.account);
+  const res = await fetch(`${BASE}/character-window/get-stash-items?${params.toString()}`, {
+    headers: {
+      "User-Agent": ua(),
+      Cookie: `POESESSID=${creds.sessid}`,
+      Accept: "application/json",
+    },
+  });
+  if (res.status === 403) throw new Error("会话失效：POESESSID 已过期");
+  if (res.status === 404) throw new Error(`404：账号在联盟 ${league} 没有角色或仓库`);
+  if (res.status === 429)
+    throw new Error(`429：被限流，${res.headers.get("retry-after") ?? "10"} 秒后重试`);
+  if (!res.ok) throw new Error(`仓库请求失败：HTTP ${res.status} ${res.statusText}`);
+  return res.json();
+}
+
+function flattenTabs(tabs: RawTab[], parent?: string): StashTab[] {
+  const out: StashTab[] = [];
+  for (const tab of tabs) {
+    out.push({ index: tab.i, id: tab.id, name: tab.n, type: tab.type, parent });
+    if (Array.isArray(tab.children) && tab.children.length > 0) {
+      out.push(...flattenTabs(tab.children, tab.n));
+    }
+  }
+  return out;
+}
+
+// === 仓库页 ===
+
+async function listTabs(league: string, creds: StashCreds): Promise<StashTab[]> {
+  const data = await request(creds, league, 0);
+  return flattenTabs(data.tabs ?? []);
+}
+
+function tabCacheFile(league: string, tabId: string): string {
+  return resolve(cacheRoot(), `stash-${league}-${tabId}.json`);
+}
+
+async function readTabCache(league: string, tabId: string): Promise<RawItem[] | null> {
+  try {
+    const parsed = JSON.parse(await readFile(tabCacheFile(league, tabId), "utf8")) as {
+      fetchedAt: number;
+      data: RawItem[];
+    };
+    if (Date.now() - parsed.fetchedAt < TAB_TTL_MS) return parsed.data;
+  } catch {
+    /* miss */
+  }
+  return null;
+}
+
+async function writeTabCache(league: string, tabId: string, items: RawItem[]): Promise<void> {
+  const file = tabCacheFile(league, tabId);
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, JSON.stringify({ fetchedAt: Date.now(), data: items }), "utf8");
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+interface CollectOptions {
+  creds: StashCreds;
+  /** 只收某个槽位；省略则收全部可识别槽位。 */
+  slot?: Slot;
+  /** 只扫名字匹配的 tab。 */
+  tabPattern?: RegExp;
+  /** 跳过缓存强制刷新。 */
+  force?: boolean;
+  onProgress?: (done: number, total: number, tab: string) => void;
+}
+
+async function collectTab(
+  league: string,
+  tab: StashTab,
+  options: CollectOptions,
+): Promise<StashItem[]> {
+  const cached = options.force ? null : await readTabCache(league, tab.id);
+  const raw = cached ?? ((await request(options.creds, league, tab.index)).items as RawItem[]);
+  if (!cached) await writeTabCache(league, tab.id, raw);
+  return raw.map((item) => ({
+    name: item.name ?? "",
+    typeLine: item.typeLine ?? item.baseType ?? "",
+    baseType: item.baseType ?? item.typeLine ?? "",
+    frameType: item.frameType ?? 0,
+    ilvl: item.ilvl,
+    icon: item.icon,
+    x: item.x,
+    y: item.y,
+    w: item.w,
+    h: item.h,
+    tab: tab.name,
+    implicitMods: modLines(item.implicitMods),
+    explicitMods: modLines(item.explicitMods),
+    craftedMods: modLines(item.craftedMods),
+    fracturedMods: modLines(item.fracturedMods),
+    enchantMods: modLines(item.enchantMods),
+    utilityMods: modLines(item.utilityMods),
+    corrupted: item.corrupted,
+  }));
+}
+
+// === 抓取 ===
+
+export async function findItems(
+  league: string,
+  options: CollectOptions,
+): Promise<{ tabs: number; items: (StashItem & { slot: Slot | null })[]; premium: boolean }> {
+  const tabs = await listTabs(league, options.creds);
+  const candidates = options.tabPattern
+    ? tabs.filter((t) => options.tabPattern!.test(t.name))
+    : tabs;
+  if (candidates.length > MAX_TABS) {
+    throw new Error(
+      `要扫 ${candidates.length} 个 tab，超过上限 ${MAX_TABS}。用 tabPattern 缩小范围。`,
+    );
+  }
+
+  const items: (StashItem & { slot: Slot | null })[] = [];
+  let done = 0;
+  for (const tab of candidates) {
+    try {
+      const list = await collectTab(league, tab, options);
+      for (const item of list) {
+        const def = slotOf(item);
+        if (!def) continue;
+        if (options.slot && def.key !== options.slot) continue;
+        items.push({ ...item, slot: def.key });
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith("429")) throw error;
+      /* 单个 tab 失败不中断整轮 */
+    }
+    done += 1;
+    options.onProgress?.(done, candidates.length, tab.name);
+    if (done < candidates.length) await sleep(THROTTLE_MS);
+  }
+  // 免费账号只有 NormalStash；其余类型（premium/quad/currency/folder…）都需要付费
+  return {
+    tabs: candidates.length,
+    items,
+    premium: tabs.some((tab) => tab.type !== "NormalStash"),
+  };
+}
+
+/** 兼容旧调用：只取腰带。 */
+const FRAME_RARITY: Record<number, string> = {
+  0: "Normal",
+  1: "Magic",
+  2: "Rare",
+  3: "Unique",
+  4: "Gem",
+  5: "Currency",
+  6: "Divination Card",
+};
+
+/** 把 API 返回的物品还原成 Ctrl+C 文本，直接喂给 parseItem。 */
+// === 文本还原 ===
+
+export function stashItemToText(item: StashItem, itemClass = "Belts"): string {
+  const rarity = FRAME_RARITY[item.frameType] ?? "Rare";
+  const lines: string[] = [`Item Class: ${itemClass}`];
+  lines.push(`Rarity: ${rarity}`);
+  if (item.name && item.name !== item.baseType) {
+    lines.push(item.name, item.baseType);
+  } else {
+    lines.push(item.typeLine || item.baseType);
+  }
+  if (item.ilvl != null) lines.push("--------", `Item Level: ${item.ilvl}`);
+  const section = (label: string, mods?: RawMod[]) => {
+    if (!mods || mods.length === 0) return;
+    lines.push("--------");
+    for (const mod of modLines(mods) ?? []) lines.push(`${mod} (${label})`);
+  };
+  section("implicit", item.implicitMods);
+  section("explicit", item.explicitMods);
+  section("crafted", item.craftedMods);
+  section("fractured", item.fracturedMods);
+  if (item.corrupted) lines.push("--------", "Corrupted");
+  return lines.join("\n");
+}

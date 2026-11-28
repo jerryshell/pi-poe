@@ -1,0 +1,34 @@
+{
+  "name": "pi-poe",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Path of Exile 国际服助手：物品解析、换装判断、仓库统计与 PoB 数值计算。",
+  "scripts": {
+    "compare": "bun cli.ts compare fixtures/belts/*.txt --build fixtures/build.json",
+    "demo": "bun cli.ts compare fixtures/belts/00-worn.txt fixtures/belts/01-rift-lash.txt fixtures/belts/02-gloom-bind.txt fixtures/belts/03-trek-cord.txt --build fixtures/build.json",
+    "parse": "bun cli.ts parse fixtures/belts/01-rift-lash.txt",
+    "test": "bun test tests/item.test.ts",
+    "rank": "bun cli.ts rank fixtures/belts/00-worn.txt fixtures/belts/01-rift-lash.txt fixtures/belts/02-gloom-bind.txt fixtures/belts/03-trek-cord.txt --build fixtures/build.json",
+    "pob": "bun cli.ts pob",
+    "typecheck": "bun check",
+    "lint": "oxlint src cli.ts tests .pi/extensions scripts",
+    "lint:fix": "oxlint --fix src cli.ts tests .pi/extensions scripts",
+    "fmt": "oxfmt src cli.ts tests .pi/extensions scripts",
+    "fmt:check": "oxfmt --check src cli.ts tests .pi/extensions scripts",
+    "build:cli": "bun build cli.ts --compile --minify --outfile dist/pi-poe",
+    "verify": "bun run lint && bun run typecheck && bun run analyze && bun run analyze:architecture && bun run analyze:dupes && bun test",
+    "analyze": "fallow dead-code",
+    "analyze:dupes": "fallow dupes",
+    "analyze:architecture": "fallow architecture",
+    "analyze:health": "fallow health --hotspots",
+    "analyze:security": "fallow security"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "fallow": "^3.50.0",
+    "oxfmt": "^0.80.0",
+    "oxlint": "^1.95.0"
+  }
+}

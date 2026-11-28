@@ -1,0 +1,11 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn"
+  },
+  "rules": {
+    "eslint/no-unused-vars": "error"
+  },
+  "ignorePatterns": ["vendor/**", "node_modules/**", ".pi/poe/**", "dist/**"]
+}

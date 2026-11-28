@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "poe-pob": {
+      "enabled": true,
+      "command": "node",
+      "args": ["scripts/pob-mcp.mjs"],
+      "cwd": ".",
+      "exposure": "codemode",
+      "toolExposure": {
+        "compare_items": "direct",
+        "lua_get_stats": "direct",
+        "lua_import_pobb": "direct",
+        "lua_new_build": "direct",
+        "lua_load_build": "direct"
+      },
+      "description": "Headless Path of Building：compare_items 逐件装备并读 ΔDPS / ΔEHP；lua_import_pobb 载入 PoB code。其余工具不暴露。"
+    }
+  }
+}

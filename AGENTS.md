@@ -1,0 +1,112 @@
+# AGENTS.md
+
+本文件是本项目的单一事实来源（SSOT）。README 只写使用步骤，skill 只写对话流程；规则冲突时以本文件为准。
+
+## 1. 项目边界
+
+- 面向 Path of Exile 国际服（PoE 1，pathofexile.com）。
+- 只做装备、仓库与换装判断的辅助。
+- 不做：读取游戏内存、注入 DLL、模拟按键、自动喝药、自动拾取、后台轮询。
+- 不承诺账号安全；只说明做了什么、没做什么。
+
+## 2. 数据来源与合规
+
+| 来源 | 用途 | 状态 |
+| --- | --- | --- |
+| 游戏内 `Ctrl+C` 剪贴板 | 单件物品 | 允许，每次按键读一次 |
+| `poe.ninja/poe1/api/economy/*` | unique 价格（买入参考） | 文档化公开接口，仅经济 |
+| `character-window/*` | 仓库读取 | 未文档化，有会话即开启 |
+| `character-window/*`（经 PoB） | 角色导入 | 未文档化，需公开资料或 `POE_SESSID` |
+| `character-window/*` | 角色与背包 | 站点用 POST 取得实时数据；GET 会返回旧快照 |
+| Path of Building headless | DPS / EHP | 纯本地计算 |
+| GGG skilltree-export | 天赋与专精数据 | 官方 Data Exports 允许 |
+| `poe.ninja` builds / profiles | build 数据 | 禁止第三方使用 |
+| 游戏内存、游戏文件 | 任意 | 违反 ToS，禁止 |
+
+约束：
+
+- 凭据只写入 `.pi/poe/session.json`，该目录已加入 `.gitignore`。
+- 会话失效（403）时提示重新保存，不静默重试。
+- 剪贴板只在用户按键后读一次，不做文件监听或轮询。
+- 对外请求带可识别 User-Agent，并走本地缓存。
+- 仓库接口返回 403 / 404 / 429 时直接报错，不重试放大。
+- `poe.ninja` 只调用 `/poe1/api/economy/*`。
+
+## 3. 判定顺序
+
+换装判断固定四步，不可跳步：
+
+1. 硬门槛：抗性下限、技能石属性需求。候选范围必须包含仓库与角色背包中的成品；白板底子单独列出。
+2. 数值轴：生命、护盾、抗性、移速、攻速、增伤。有空词缀位时，默认把非混沌工艺计入比较；混沌工艺单列提示，不改变判定。`craft` 可取 `none`、`free`（默认）、`all`。
+3. 未量化项：unique 特效、深渊珠宝、触发类词缀，必须标注「需 PoB」，不得估算。
+4. 处置：免费账号不能上架，但可以买入（含 Instant Buyout）；付费页只决定能否挂店。免费账号不给挂店建议，查价只作买入参考。不得默认建议卖 NPC。
+
+涉及 PoB 时必须说明基线是哪个 build。空 build 上的百分比没有意义。
+
+## 4. 工具契约
+
+扩展工具（`poe-glue`）：
+
+- `poe_auth`：保存或检查 `POESESSID`，写入 `.pi/poe/session.json`。
+- `poe_sync`：同步角色、当前装备、仓库各槽位候选与背包成品，结果写入 `.pi/poe/sync.json`。白板底子只计数，不参与数值比较；未鉴定物品拿不到词缀，需提示重同步或手动贴文本。
+- `poe_grab`：读一次剪贴板或直接收文本，解析并存入 `.pi/poe/items.json`。
+- `poe_compare`：按 `slot` 比较（默认 `belt`），候选超过 2 件时自动排序；珠宝无基线，只列词缀。`craft` 取 `none`、`free`（默认）、`all`，默认只计入非混沌工艺。
+- `poe_build`：角色快照的导入、读取、写入与模板。导入由 headless PoB 完成，只填生命、护盾、四抗、职业与等级。
+- `poe_stash`：仓库统计与排序，有会话即可用。
+- `poe_tree`：查询官方天赋树。`search`/`node`/`mastery` 查数据，`mine` 看角色，`path` 算路径，`power`/`plan` 走 PoB 计算。任何天赋结论都必须先查它。
+
+MCP 只暴露 5 个 `direct` 工具：
+
+- `compare_items`
+- `lua_get_stats`
+- `lua_import_pobb`
+- `lua_new_build`
+- `lua_load_build`
+
+其余 140 余个工具仅通过 codemode 可达，不声明给模型。新增工具前先确认现有工具组合无法满足，避免上下文膨胀。
+
+## 5. 路径与环境
+
+- 路径布局的唯一来源是 `src/layout.json`。
+- MCP 由 `scripts/pob-mcp.mjs` 在运行期解析出绝对路径并注入环境变量。
+- 文档、配置、脚本及其示例不得出现绝对路径。
+- `vendor/` 不入库；重建使用 `scripts/setup-pob.ps1`，该脚本幂等并会重打上游补丁。
+- PoB 环境变量在 `scripts/pob-mcp.mjs` 中定义：`POB_LUA_ENABLED`、`POB_FORK_PATH`（指向 `src`）、`POB_CMD`。
+- 凭据在 `src/session.ts` 中定义：`POE_SESSID`、`POE_ACCOUNT` 优先，其次 `.pi/poe/session.json`；`POE_DISABLE_STASH=1` 可关闭仓库读取。
+- `.pi/poe/build-notes.md` 是本地构筑笔记，记录当前 build 的词缀优先级与个人偏好，不入库。
+
+## 6. 文档分工
+
+| 文件 | 负责 | 不写 |
+| --- | --- | --- |
+| `AGENTS.md` | 规则、合规、判定顺序、SSOT 地图 | 命令用法 |
+| `README.md` | 安装、命令、排查 | 判定规则细节 |
+| `.agents/skills/poe-advisor/SKILL.md` | 对话流程、输出格式 | 合规条款、命令清单 |
+| `src/*.ts` 注释 | 实现约束与取舍 | 使用说明 |
+| `src/layout.json` | 路径布局 | 其他配置 |
+
+同一事实只写一处，其余位置用链接指向。
+
+## 7. 代码与测试
+
+- 运行时与工具链统一用 Bun：`bun install`、`bun test`、`bun check`、`bun build --compile`。
+- 但 `src/` 同时被 Pi 扩展（Node 26）与 CLI（Bun）加载，只能用 Node 兼容 API，保留 `node:` 前缀；Bun 专有 API 只允许出现在 `cli.ts` 与测试里。
+- 代码检查与格式化用 OXC：`bun run lint`（Oxlint）、`bun run fmt`（Oxfmt，宽度 100）。
+- 提交前跑 `bun run verify`（lint + 类型检查 + fallow + 测试）。改动判定逻辑必须补用例。
+- 质量工具用 Fallow，规则见 `.fallowrc.json`：`analyze`（无用代码）、`analyze:dupes`（重复率 ≤5%）、`analyze:architecture`（循环/边界）参与 gate；`analyze:health`、`analyze:security` 只报告不 gate。
+- 测试根目录由 `bunfig.toml` 限定为 `tests/`，不要改回全仓扫描。
+- 注释解释「为什么」，不复述代码。
+- 中文文档遵循 docstyle：直角引号、中英文之间留白、不使用第二人称、不使用感叹号。
+
+## 8. 提交与推送
+
+- 每次改动完成即提交并推送，不积压：`git add -A && git commit && git push`。
+- 推送前确认 `.pi/poe/` 与 `vendor/` 不在暂存区。
+- 提交信息写清改动范围，不写「update」「fix」这类空话。
+
+## 9. 提交前检查
+
+- [ ] 文档、配置、示例中没有绝对路径
+- [ ] 新规则只出现在 AGENTS.md
+- [ ] `bun test tests/item.test.ts` 通过
+- [ ] 涉及 PoB 的改动执行过 `bun cli.ts pob`

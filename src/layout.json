@@ -1,0 +1,5 @@
+{
+  "pobFork": "vendor/PathOfBuilding",
+  "pobCommand": "vendor/luajit/luajit.exe",
+  "pobMcpEntry": "vendor/pob-mcp/build/index.js"
+}
