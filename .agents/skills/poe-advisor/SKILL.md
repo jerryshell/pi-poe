@@ -98,7 +98,6 @@ description: Path of Exile 国际服的成长建议：升级路线、宝石、�
 1. 执行 `bun cli.ts pob` 确认 PoB 集成可用。
 2. 用 `lua_import_pobb` 载入 PoB code，或用 `lua_new_build` 建空 build。
 3. 调用 `compare_items(slot="Belt")`，读取 ΔDPS、ΔEHP 与 warnings。
-4. 说明基线是哪个 build。空 build 上的百分比没有意义。
 
 PoB 不可用时，列出候选差异并建议用户在 PoB 中验证，不伪造数字。
 
