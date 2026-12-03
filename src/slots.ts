@@ -125,29 +125,3 @@ export function slotDef(key: Slot): SlotDef {
   if (!found) throw new Error(`未知槽位：${key}`);
   return found;
 }
-
-const CLASS_TO_SLOT: Record<string, Slot> = {
-  belts: "belt",
-  腰带: "belt",
-  rings: "ring",
-  戒指: "ring",
-  amulets: "amulet",
-  项链: "amulet",
-  jewels: "jewel",
-  珠宝: "jewel",
-  helmets: "helmet",
-  头盔: "helmet",
-  "body armours": "body",
-  胸甲: "body",
-  gloves: "gloves",
-  手套: "gloves",
-  boots: "boots",
-  鞋子: "boots",
-  shields: "shield",
-  盾: "shield",
-};
-
-/** 用物品文本里的类别行判断槽位。 */
-export function slotOfClass(itemClass: string): Slot | null {
-  return CLASS_TO_SLOT[itemClass.trim().toLowerCase()] ?? null;
-}

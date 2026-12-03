@@ -103,8 +103,8 @@
 
 - `poe_auth`：保存或检查 `POESESSID`，写入 `.pi/poe/session.json`。
 - `poe_sync`：同步角色、当前装备、仓库各槽位候选与背包成品，结果写入 `.pi/poe/sync.json`。白板底子只计数，不参与数值比较；未鉴定物品拿不到词缀，需提示重同步或手动贴文本。
-- `poe_item`：解析用户粘贴的物品文本，存入 `.pi/poe/items.json`。不读剪贴板。
-- `poe_compare`：按 `slot` 比较（默认 `belt`），候选超过 2 件时自动排序；珠宝无基线，只列词缀。`craft` 取 `none`、`free`（默认）、`all`，默认只计入非混沌工艺。
+- `poe_item`：解析用户粘贴的物品文本，只返回摘要，不落盘。不读剪贴板。
+- `poe_compare`：按 `slot` 比较（默认 `belt`），候选超过 2 件时自动排序；珠宝无基线，只列词缀。`craft` 取 `none`、`free`（默认）、`all`，默认只计入非混沌工艺。没有会话或要临时比较时，用 `wornText` 传基准、`items` 传候选文本，两者都可与同步缓存并存。
 - `poe_build`：角色快照的导入、读取、写入与模板。导入由 headless PoB 完成，只填生命、护盾、四抗、职业与等级。
 - `poe_stash`：仓库统计与排序，有会话即可用。
 - `poe_tree`：查询官方天赋树。`search`/`node`/`mastery` 查数据，`mine` 看角色，`path` 算路径，`power`/`plan` 走 PoB 计算。任何天赋结论都必须先查它。

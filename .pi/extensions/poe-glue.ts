@@ -26,7 +26,7 @@ import {
 } from "../../src/session.ts";
 import { countBySlot, syncAll } from "../../src/sync.ts";
 import { compareSlot, compareWith } from "../../src/slot-compare.ts";
-import { SLOT_DEFS, slotDef, slotOfClass, type Slot } from "../../src/slots.ts";
+import { SLOT_DEFS, slotDef, type Slot } from "../../src/slots.ts";
 import {
   describeAllocated,
   ensureTree,
@@ -37,16 +37,7 @@ import {
   shortestPath,
 } from "../../src/tree.ts";
 import { readToolOutcome } from "../../src/tool-result.ts";
-import {
-  addStoredItem,
-  buildPath,
-  clearStoredItems,
-  loadBuildFile,
-  loadStoredItems,
-  loadSync,
-  saveBuildFile,
-  saveSync,
-} from "../../src/store.ts";
+import { buildPath, loadBuildFile, loadSync, saveBuildFile, saveSync } from "../../src/store.ts";
 
 const BUILD_TEMPLATE: BuildContext = {
   name: "角色名",
@@ -76,24 +67,13 @@ function oneLine(item: ParsedItem): string {
   return parts.join(" · ") || "无可量化词缀";
 }
 
-/** 状态栏固定两段：当前 build 名、存档件数。写过 .pi/poe 之后都要刷新。 */
+/** 状态栏只显示当前 build。写过 build.json 之后刷新。 */
 async function refreshStatus(ctx: {
   cwd: string;
   ui: { setStatus(id: string, text: string): void };
 }) {
-  const [build, items] = await Promise.all([loadBuildFile(ctx.cwd), loadStoredItems(ctx.cwd)]);
-  const name = build?.name ?? "未配置 build";
-  ctx.ui.setStatus("poe", `PoE: ${name}${items.length > 0 ? ` · 存档 ${items.length} 件` : ""}`);
-}
-
-function pickByLabel(items: { label: string; raw: string }[], label: string | undefined) {
-  if (!label) return items[0];
-  const needle = label.toLowerCase();
-  return (
-    items.find((i) => i.label.toLowerCase() === needle) ??
-    items.find((i) => i.label.toLowerCase().includes(needle)) ??
-    items.find((i) => parseItem(i.raw).name.toLowerCase().includes(needle))
-  );
+  const build = await loadBuildFile(ctx.cwd);
+  ctx.ui.setStatus("poe", `PoE: ${build?.name ?? "未配置 build"}`);
 }
 
 export default function (pi: ExtensionAPI) {
@@ -109,17 +89,17 @@ export default function (pi: ExtensionAPI) {
     name: "poe_item",
     label: "PoE: 解析物品",
     description:
-      "解析用户粘贴的一件 Path of Exile 物品文本。text 必填，从 Item Class 行开始整段传入。",
+      "解析用户粘贴的一件 Path of Exile 物品文本，只返回摘要与数值，不落盘。text 必填，从 Item Class 行开始整段传入。",
     promptSnippet: "解析用户粘贴的物品文本（text 必填）",
     promptGuidelines: [
       "Use poe_item when the user pastes item text; never ask them to copy it into the clipboard.",
       "Pass the pasted text verbatim, including the Item Class and Rarity lines.",
+      "poe_item stores nothing; to compare, pass the same text to poe_compare via items or wornText.",
     ],
     parameters: Type.Object({
       text: Type.String({ description: "物品文本，从 Item Class 行开始整段传入" }),
-      label: Type.Optional(Type.String({ description: "存档标签，默认用物品名" })),
     }),
-    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+    async execute(_toolCallId, params) {
       const text = params.text.trim();
       if (!looksLikeItem(text)) {
         return {
@@ -134,8 +114,6 @@ export default function (pi: ExtensionAPI) {
         };
       }
       const item = parseItem(text);
-      const stored = await addStoredItem(ctx.cwd, item, params.label);
-      await refreshStatus(ctx);
       return {
         content: [
           {
@@ -147,11 +125,10 @@ export default function (pi: ExtensionAPI) {
               item.unrecognised.length > 0
                 ? `未量化：${item.unrecognised.join("；")}`
                 : "未量化：无",
-              `存档标签：${stored.label}（共 ${(await loadStoredItems(ctx.cwd)).length} 件）`,
             ].join("\n"),
           },
         ],
-        details: { ok: true, item: { ...item, raw: undefined }, label: stored.label },
+        details: { ok: true, item: { ...item, raw: undefined } },
       };
     },
   });
@@ -171,7 +148,12 @@ export default function (pi: ExtensionAPI) {
     ],
     parameters: Type.Object({
       slot: Type.Optional(StringEnum(SLOT_DEFS.map((def) => def.key))),
-      worn: Type.Optional(Type.String({ description: "手动抓取时的基准标签；默认第一件" })),
+      wornText: Type.Optional(
+        Type.String({ description: "当前装备的物品文本；省略则用同步缓存里的基线" }),
+      ),
+      items: Type.Optional(
+        Type.Array(Type.String(), { description: "候选物品文本；与同步缓存里的候选合并" }),
+      ),
       build: Type.Optional(
         Type.String({ description: "build.json 路径；默认 .pi/poe/build.json" }),
       ),
@@ -208,23 +190,13 @@ export default function (pi: ExtensionAPI) {
       const synced = await loadSync(ctx.cwd);
       const slot = (params.slot ?? "belt") as Slot;
       const def = slotDef(slot);
-      let wornTexts: string[] = synced?.worn?.[slot] ?? [];
-      let candidateTexts: string[] = synced?.candidates?.[slot] ?? [];
-
-      // 手动抓取的物品并入同槽位候选；没有同步数据时它们就是全部候选
-      const stored = await loadStoredItems(ctx.cwd);
-      const storedForSlot = stored.filter(
-        (entry) => slotOfClass(parseItem(entry.raw).itemClass) === slot,
-      );
-      if (candidateTexts.length === 0) {
-        const wornStored = pickByLabel(stored, params.worn);
-        if (wornStored) {
-          wornTexts = [wornStored.raw];
-          candidateTexts = stored.filter((entry) => entry !== wornStored).map((entry) => entry.raw);
-        }
-      } else if (storedForSlot.length > 0) {
-        candidateTexts = [...candidateTexts, ...storedForSlot.map((entry) => entry.raw)];
-      }
+      const wornTexts: string[] = params.wornText
+        ? [params.wornText]
+        : (synced?.worn?.[slot] ?? []);
+      const candidateTexts: string[] = [
+        ...(synced?.candidates?.[slot] ?? []),
+        ...(params.items ?? []),
+      ];
 
       if (candidateTexts.length === 0) {
         return {
@@ -251,7 +223,10 @@ export default function (pi: ExtensionAPI) {
           );
         }
         if (candidates.length > 30) lines.push("", `（只列前 30 条，共 ${candidates.length} 条）`);
-        lines.push("", "没有在戴的同槽位装备，无法做差值；按词缀与当前主技能匹配度判断。");
+        lines.push(
+          "",
+          "没有在戴的同槽位装备，无法做差值；传 wornText 可建立基线，否则按词缀与主技能匹配度判断。",
+        );
         return {
           content: [{ type: "text", text: lines.join("\n") }],
           details: { ok: true, slot, total: candidates.length, mode: "list" },
@@ -589,7 +564,6 @@ ${describeBuild(build)}`,
       league: Type.Optional(Type.String({ description: "联盟名；默认 POE_LEAGUE" })),
       tab: Type.Optional(Type.String({ description: "tab 名正则，例如 腰带|dump" })),
       all: Type.Optional(Type.Boolean({ description: "已废弃，保留兼容" })),
-      worn: Type.Optional(Type.String({ description: "rank 时的基准标签；默认用同步缓存" })),
     }),
     async execute(_toolCallId, params, _signal, onUpdate, ctx) {
       const status = await stashStatus(ctx.cwd);
@@ -664,16 +638,13 @@ ${describeBuild(build)}`,
           };
         }
         const synced = await loadSync(ctx.cwd);
-        const stored = await loadStoredItems(ctx.cwd);
-        const wornTexts =
-          synced?.worn?.[slot] ??
-          (pickByLabel(stored, params.worn)?.raw ? [pickByLabel(stored, params.worn)!.raw] : []);
+        const wornTexts = synced?.worn?.[slot] ?? [];
         if (wornTexts.length === 0) {
           return {
             content: [
               {
                 type: "text",
-                text: `没有可用的${def.label}基线：先 poe_sync()，或把当前装备的文本贴过来。`,
+                text: `没有可用的${def.label}基线：先 poe_sync()。`,
               },
             ],
             details: { ok: false },
@@ -1104,22 +1075,13 @@ ${describeBuild(build)}`,
   // === 命令 ===
 
   pi.registerCommand("poe", {
-    description: "查看 / 清空 PoE 状态（items、build）",
-    handler: async (args, ctx) => {
-      const sub = (args ?? "").trim();
-      if (sub === "clear") {
-        await clearStoredItems(ctx.cwd);
-        await refreshStatus(ctx);
-        ctx.ui.notify("已清空 .pi/poe/items.json", "info");
-        return;
-      }
-      const items = await loadStoredItems(ctx.cwd);
+    description: "查看 PoE 状态（会话、build、同步）",
+    handler: async (_args, ctx) => {
       const build = await loadBuildFile(ctx.cwd);
       const status = await stashStatus(ctx.cwd);
       const synced = await loadSync(ctx.cwd);
       const lines = [
         `会话：${status.hasSession ? "已保存" : "未保存"}`,
-        `物品：${items.length} 件${items.length ? ` — ${items.map((i) => i.label).join("、")}` : ""}`,
         build ? `Build：${describeBuild(build)}` : "Build：未配置（poe_build action=import）",
         synced
           ? `同步：${synced.character} · ${Object.values(synced.candidates).reduce((n, list) => n + (list?.length ?? 0), 0)} 条候选`

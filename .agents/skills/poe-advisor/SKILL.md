@@ -24,7 +24,7 @@ description: Path of Exile 国际服的成长建议：升级路线、宝石、�
 
 物品只有一条来源：用户粘贴的文本。工具不读剪贴板，也不要求用户复制。
 
-- 调用 `poe_item(text=...)`，text 传原文，从 `Item Class` 行开始。
+- 调用 `poe_item(text=...)`，text 传原文，从 `Item Class` 行开始。工具不保存物品，用完即丢。
 - 文本不完整时说明缺什么（`Item Class`、`Rarity` 或词缀行），不让用户重新复制。
 - 解析当前装备时使用 `label="worn"`，候选沿用物品名作为标签。
 - 中文客户端文本与高级词缀注解都可解析；两件同名物品用标签区分。
@@ -49,7 +49,7 @@ description: Path of Exile 国际服的成长建议：升级路线、宝石、�
 
 - 候选超过 2 件时工具自动排序，按输出顺序讲，不自行重排。
 - 珠宝没有在戴基线，工具只列词缀；判断结合快照里的 `mainSkill` 与本地构筑笔记。
-- 没有会话时退回 `poe_compare(worn="worn")`，配合 `poe_item`。
+- 没有会话时用 `poe_compare(wornText=..., items=[...])` 直接传文本，不依赖存档。
 
 任何天赋或专精结论，先用 `poe_tree` 查询，不凭记忆；节点收益用 `power`、路径用 `path`，两者需要先导入角色。
 
