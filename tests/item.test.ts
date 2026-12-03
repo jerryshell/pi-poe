@@ -7,6 +7,7 @@ import { groupBySlot } from "../src/sync.ts";
 import { BENCH_CRAFTS, craftableFor } from "../src/craft.ts";
 import { searchMasteries, searchNodes, shortestPath } from "../src/tree.ts";
 import { modLines, stashItemToText, type StashItem } from "../src/stash.ts";
+import { readToolOutcome } from "../src/tool-result.ts";
 import {
   compareCandidate,
   compareAll,
@@ -304,5 +305,30 @@ describe("天赋寻路", () => {
 
   test("沿 out 与 in 找到最短路径", () => {
     expect(shortestPath(tree, 1, 3)).toEqual([1, 2, 3]);
+  });
+});
+
+describe("嵌套工具结果", () => {
+  test("从 result 包装里取正文", () => {
+    const outcome = {
+      result: { content: [{ type: "text", text: "Life: 174" }] },
+      isError: false,
+    };
+    expect(readToolOutcome(outcome)).toEqual({ text: "Life: 174", failed: false });
+  });
+
+  test("直接传工具结果也能读", () => {
+    const outcome = { content: [{ type: "text", text: "FireResist: 6" }] };
+    expect(readToolOutcome(outcome).text).toBe("FireResist: 6");
+  });
+
+  test("失败标记来自包装层", () => {
+    const outcome = { result: { content: [{ type: "text", text: "boom" }] }, isError: true };
+    expect(readToolOutcome(outcome)).toEqual({ text: "boom", failed: true });
+  });
+
+  test("只有非文本块时返回空串", () => {
+    const outcome = { result: { content: [{ type: "image", data: "..." }] } };
+    expect(readToolOutcome(outcome)).toEqual({ text: "", failed: false });
   });
 });

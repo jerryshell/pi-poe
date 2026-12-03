@@ -38,6 +38,7 @@ import {
   shortestPath,
 } from "../../src/tree.ts";
 import { readClipboard } from "../../src/clipboard.ts";
+import { readToolOutcome } from "../../src/tool-result.ts";
 import {
   addStoredItem,
   buildPath,
@@ -406,15 +407,10 @@ ${JSON.stringify(build, null, 2)}`,
         }
         const realm = params.realm ?? "pc";
         const callPob = async (tool: string, args: Record<string, unknown>) => {
-          const result = await ctx.executeTool(`mcp__poe_pob__${tool}`, args);
-          const text = (result.content ?? [])
-            .map((item) => (item.type === "text" ? item.text : ""))
-            .join("\n")
-            .trim();
-          if (result.isError) {
-            const detail = text || JSON.stringify(result).slice(0, 600);
-            throw new Error(`${tool}: ${detail.replace(/^Error:\s*/, "")}`);
-          }
+          const { text, failed } = readToolOutcome(
+            await ctx.executeTool(`mcp__poe_pob__${tool}`, args),
+          );
+          if (failed) throw new Error(`${tool}: ${(text || "无输出").replace(/^Error:\s*/, "")}`);
           return text;
         };
 
@@ -945,12 +941,10 @@ ${describeBuild(build)}`,
       }
 
       const callPob = async (tool: string, args: Record<string, unknown>) => {
-        const result = await ctx.executeTool(`mcp__poe_pob__${tool}`, args);
-        const text = (result.content ?? [])
-          .map((item) => (item.type === "text" ? item.text : ""))
-          .join("\n")
-          .trim();
-        if (result.isError) throw new Error(text || `${tool} 失败`);
+        const { text, failed } = readToolOutcome(
+          await ctx.executeTool(`mcp__poe_pob__${tool}`, args),
+        );
+        if (failed) throw new Error(text || `${tool} 失败`);
         return text;
       };
 

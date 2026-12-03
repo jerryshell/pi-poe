@@ -21,13 +21,25 @@ declare module "@earendil-works/pi-coding-agent" {
     terminate?: boolean;
   }
 
+  /** ctx.executeTool 返回的嵌套调用结果：正文在 result 里，失败标记在外层。 */
+  export interface ToolCallOutcome {
+    toolCall?: unknown;
+    result: ToolResult;
+    isError?: boolean;
+    durationMs?: number;
+  }
+
   export interface ExtensionContext {
     cwd: string;
     ui: {
       notify(message: string, level?: "info" | "warning" | "error"): void;
       setStatus(id: string, text: string): void;
     };
-    executeTool(name: string, args: Record<string, unknown>): Promise<ToolResult>;
+    executeTool(
+      name: string,
+      args: Record<string, unknown>,
+      options?: { signal?: AbortSignal },
+    ): Promise<ToolCallOutcome>;
     tools: string[];
   }
 
