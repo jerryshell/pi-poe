@@ -1,5 +1,3 @@
-// === 类型 ===
-
 /**
  * PoE 物品文本解析器（Ctrl+C 复制格式）。
  *
@@ -7,6 +5,8 @@
  * 并抽取可以直接相加减的数值轴（生命、抗性、属性、移速…）。
  * 不做数值推断——那属于 evaluate.ts 或 Path of Building 的职责。
  */
+
+// === 类型 ===
 
 type ModKind = "implicit" | "explicit" | "crafted" | "fractured" | "enchant" | "unknown";
 

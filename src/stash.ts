@@ -270,7 +270,6 @@ export async function findItems(
   };
 }
 
-/** 兼容旧调用：只取腰带。 */
 const FRAME_RARITY: Record<number, string> = {
   0: "Normal",
   1: "Magic",
@@ -281,9 +280,9 @@ const FRAME_RARITY: Record<number, string> = {
   6: "Divination Card",
 };
 
-/** 把 API 返回的物品还原成 Ctrl+C 文本，直接喂给 parseItem。 */
 // === 文本还原 ===
 
+/** 把 API 返回的物品还原成 Ctrl+C 文本，直接喂给 parseItem。 */
 export function stashItemToText(item: StashItem, itemClass = "Belts"): string {
   const rarity = FRAME_RARITY[item.frameType] ?? "Rare";
   const lines: string[] = [`Item Class: ${itemClass}`];

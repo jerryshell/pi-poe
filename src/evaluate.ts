@@ -65,9 +65,9 @@ function signed(n: number, suffix = ""): string {
   return `${n > 0 ? "+" : ""}${round(n)}${suffix}`;
 }
 
-/** 把装备词缀变化折算到「角色实际收益」上。 */
 // === 有效差值 ===
 
+/** 把装备词缀变化折算到「角色实际收益」上。 */
 export function effectiveDelta(delta: StatBlock, build: BuildContext) {
   const dLife = delta.life + (delta.lifePct / 100) * build.life;
   const dEs = delta.energyShield + (delta.energyShieldPct / 100) * (build.energyShield ?? 0);
@@ -279,9 +279,9 @@ export function compareAll(
   });
 }
 
-/** 参考分：只用于排序，不用于拍板。 */
 // === 参考分 ===
 
+/** 参考分：只用于排序，不用于拍板。 */
 export function score(result: CandidateResult): number {
   const d = result.delta;
   return (

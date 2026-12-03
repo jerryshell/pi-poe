@@ -1,11 +1,10 @@
 /**
  * poe-glue：Pi 与 Path of Exile 之间的薄胶水层。
  *
- * 设计原则：
- *  1. 不读游戏内存、不注入、不模拟按键；
- *  2. 物品来自用户主动 Ctrl+C 的剪贴板（GGG overlay 规则允许）；
- *  3. 数值判断只做「可加减的轴」，其余明确标成未量化，交给 PoB；
- *  4. 仓库读取依赖一次保存的会话，之后全自动。
+ * 规则与合规边界见 AGENTS.md，这里只记实现取舍：
+ *  1. 物品只来自用户按键后的剪贴板，所以不设 watcher、不做轮询；
+ *  2. 数值判断只做可加减的轴，其余标成未量化交给 PoB；
+ *  3. 仓库读取依赖一次保存的会话，之后全自动。
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";

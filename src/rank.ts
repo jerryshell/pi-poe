@@ -11,7 +11,6 @@ const ORDER: Record<Verdict, number> = { 换: 0, 看取舍: 1, 不换: 2 };
  *   4. iLvl 高的优先
  * 这样「能换的」永远浮在最上面，不会被一堆高词缀的不可用装备淹没。
  */
-
 export function rankResults(results: CandidateResult[]): CandidateResult[] {
   return results.toSorted((a, b) => {
     const bucket = ORDER[a.verdict] - ORDER[b.verdict];

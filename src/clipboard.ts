@@ -8,7 +8,6 @@ const exec = promisify(execFile);
  * 只读一次。GGG 的 overlay 规则：屏幕/剪贴板只允许「每次手动按键读一次」。
  * 所以这里不做 watcher、不做轮询——调用一次，读一次。
  */
-
 export async function readClipboard(): Promise<string> {
   if (process.platform === "win32") {
     const script = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw";

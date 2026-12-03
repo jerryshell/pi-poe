@@ -75,9 +75,9 @@ export async function listLeagues(
   return getJson<{ id: string; name: string }[]>(`${NINJA}/${game}/api/economy/leagues`);
 }
 
-/** 拉某个 category 的全量价格表（带 10 分钟本地缓存）。 */
 // === 价格表 ===
 
+/** 拉某个 category 的全量价格表（带 10 分钟本地缓存）。 */
 async function fetchOverview(
   league: string,
   type: string,
@@ -103,7 +103,6 @@ function norm(s: string): string {
  * 按名字查价。先猜 category（戒指/项链/腰带…），命中不了再扫其它分类。
  * 找不到返回 null——不要编造价格。
  */
-
 export async function priceByName(
   name: string,
   league: string,

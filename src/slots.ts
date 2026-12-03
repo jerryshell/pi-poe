@@ -1,9 +1,9 @@
-// === 类型 ===
-
 /**
  * 装备槽位的唯一来源：图标路径、物品类别名、角色接口里的 inventoryId。
  * 新增槽位只改这里，stash、sync 与工具层都从这里取。
  */
+
+// === 类型 ===
 
 export type Slot =
   | "belt"
@@ -88,7 +88,6 @@ export const SLOT_DEFS: SlotDef[] = [
  * 物品图标里的真实类型路径。
  * poecdn 的 URL 是 base64(JSON) 包着的，直接对 URL 做正则匹配不到 "/Rings/"。
  */
-
 export function iconPath(icon?: string): string | null {
   const match = icon?.match(/\/gen\/image\/([^/]+)\//);
   if (!match) return null;

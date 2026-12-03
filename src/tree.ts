@@ -42,6 +42,8 @@ interface NodeHit {
   stats: string[];
 }
 
+// === 缓存 ===
+
 export function treeDataPath(cwd = process.cwd()): string {
   return resolve(cwd, ".pi/poe/tree-data.json");
 }
@@ -75,6 +77,8 @@ export async function ensureTree(cwd = process.cwd(), force = false): Promise<Tr
   await writeFile(file, JSON.stringify(data), "utf8");
   return data;
 }
+
+// === 查询 ===
 
 function kindOf(node: TreeNode): string {
   if (node.isMastery) return "mastery";
@@ -142,6 +146,8 @@ export function searchMasteries(tree: TreeData, query: string, limit = 20): Mast
   return hits;
 }
 
+// === 寻路 ===
+
 /** 最短路径：树边是无向的，out 与 in 都要走。 */
 export function shortestPath(
   tree: TreeData,
@@ -176,6 +182,8 @@ export function shortestPath(
   }
   return path.toReversed();
 }
+
+// === 角色树 ===
 
 /** 把角色已分配节点与专精翻译成名字。 */
 export function describeAllocated(

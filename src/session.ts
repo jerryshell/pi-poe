@@ -110,10 +110,9 @@ interface CharacterSummary {
   league?: string;
 }
 
-/** 不带 accountName 时，服务端按会话返回账号自己的角色。 */
-/** 尽力从会话里推断账号名；失败返回 null，不影响其他功能。 */
 // === 账号推断 ===
 
+/** 尽力从会话里推断账号名；失败返回 null，不影响其他功能。 */
 export async function detectAccount(sessid: string): Promise<string | null> {
   for (const path of ["/api/profile", "/api/account", "/api/me"]) {
     try {
@@ -129,6 +128,7 @@ export async function detectAccount(sessid: string): Promise<string | null> {
 
 // === 角色 ===
 
+/** 不带 accountName 时，服务端按会话返回账号自己的角色。 */
 export async function listCharacters(
   sessid: string,
   account?: string,

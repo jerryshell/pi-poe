@@ -107,13 +107,7 @@ poe_compare()
 
 ## 判定与输出
 
-换装判断固定四步：抗性下限、技能石属性需求、数值轴比较、未量化项标注。成长建议固定四步：定阶段、定短板、给一个动作、标未知。有空词缀位的装备默认只把非混沌工艺计入，混沌工艺单独列出；`craft="all"` 可一并计入。完整规则见 [AGENTS.md](AGENTS.md) 第 3 节。
-
-换装输出固定为四项：结论、依据、风险、处置；成长输出为：目标、现状、下一步、依据、风险。
-
-装备筛选不看孔色：3.29 起任意宝石可插任意孔，插孔默认白色，同色只给 +10% 品质。底子只影响属性需求与防御，连数才是门槛。
-
-稀有装备不会被建议直接卖 NPC，除非已确认无价值。
+判定规则见 [AGENTS.md](AGENTS.md) 第 3 节，输出格式见 [SKILL.md](.agents/skills/poe-advisor/SKILL.md) 第 6 节。
 
 ## 角色快照
 
@@ -143,7 +137,7 @@ bun cli.ts sync
 bun cli.ts stash --league Covens --slot belt --tab "腰带|dump"
 ```
 
-读取使用 `character-window/get-stash-items`，不在 GGG API Reference 内。实现做了 0.6 秒节流、按 tab 缓存 15 分钟、最多 120 个 tab，失败时跳过单个 tab 而不中断整轮。
+读取使用 `character-window/get-stash-items`。节流、缓存与 tab 上限写在 `src/stash.ts` 顶部注释里。
 
 数据来源与边界见 [AGENTS.md](AGENTS.md) 第 2 节。
 
@@ -168,16 +162,13 @@ $env:HTTPS_PROXY="http://127.0.0.1:7890"; pwsh scripts/setup-pob.ps1   # 需要�
 
 - LuaJIT 便携版，解到 `vendor/luajit/`，不需要管理员权限。
 - `charleslucas/PathOfBuilding` 的 `api-stdio` 分支。
-- `pob-mcp`，并在 `.pi/mcp.json` 中只声明 5 个工具，其余仅通过 codemode 可达。
+- `pob-mcp`，并在 `.pi/mcp.json` 中只声明少量直连工具，其余仅通过 codemode 可达。
 
-两个容易配错的点：
-
-- `POB_FORK_PATH` 指向 `vendor/PathOfBuilding/src`，不是仓库根目录。该变量由 `scripts/pob-mcp.mjs` 在运行期注入，配置文件里不出现绝对路径。
-- `POB_LUA_ENABLED=true`，否则 `compare_items` 不会启动 headless 进程。
+两个容易配错的点：`POB_FORK_PATH` 必须指向 PoB 的 `src` 目录，`POB_LUA_ENABLED` 必须为真，否则 `compare_items` 不会启动 headless 进程。变量清单见 [AGENTS.md](AGENTS.md) 第 5 节。
 
 上游 `api-stdio` 分支合并 v2.69.0 时留下两处 JavaScript 语法，LuaJIT 会报 `unexpected symbol near '?'`。`scripts/patch-pob.mjs` 负责幂等修复，安装脚本每次都会执行。
 
-`compare_items` 的基线是 PoB 中当前载入的 build，不是仓库里的腰带。用 `poe_build(import)` 或 `lua_import_pobb` 载入后再比较；空 build 上的百分比没有参考价值。
+`compare_items` 只对已载入的 build 计算。用 `poe_build(import)` 或 `lua_import_pobb` 载入后再比较。
 
 ## CLI
 
@@ -240,14 +231,12 @@ pi-poe/
 
 ## 已知限制
 
-- 天赋数据首次使用需下载约 7MB，缓存在 `.pi/poe/tree-data.json`，7 天过期。
+- 天赋数据首次使用需下载约 7MB，缓存在 `.pi/poe/tree-data.json`。
 - 解析器覆盖腰带、戒指、珠宝与护甲常见词缀，支持英文与中文客户端文本（含高级词缀注解）；不认识的词缀进入 `unrecognised`，不做猜测。
 - 珠宝没有装备基线，`poe_compare(slot="jewel")` 只列出词缀，不产生换装结论。
 - 背包未鉴定物品拿不到词缀，换图后重同步或用 `Ctrl+C` 贴文本。
 - 仓库文本没有前缀/后缀标注时，工艺位按「任意空位」估算，需在工作台确认。
-- 默认不查价。免费账号不能上架，但可以在 trade 站买入（含 Instant Buyout）；需要比价时传 `price=true`，付费页只影响能否挂店。
 - 仓库中的文件夹子 tab 在旧接口上未必能按索引读取，失败时跳过。
-- 仅支持国际服；国服没有对应的 OAuth 与经济接口。
 - 会话来自浏览器 cookie，登出网站后失效，需要重新保存一次。
 
 ## 文档与许可

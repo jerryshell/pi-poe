@@ -123,9 +123,9 @@ export function renderTable(results: CandidateResult[]): string[] {
   return out;
 }
 
-/** 批量筛选的摘要：多少条能换、多少条要看、多少条直接出局。 */
 // === 排序摘要 ===
 
+/** 批量筛选的摘要：多少条能换、多少条要看、多少条直接出局。 */
 export function renderRankSummary(results: CandidateResult[]): string {
   let equip = 0;
   let mixed = 0;
