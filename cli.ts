@@ -94,7 +94,7 @@ async function loadBuild(path: string | undefined): Promise<BuildContext> {
 }
 
 async function loadItems(paths: string[]): Promise<{ path: string; item: ParsedItem }[]> {
-  if (paths.length === 0) throw new Error("没有输入文件。先用游戏内 Ctrl+C 复制物品，存成文本。");
+  if (paths.length === 0) throw new Error("没有输入文件。把物品文本存成文件后传入路径。");
   const out: { path: string; item: ParsedItem }[] = [];
   for (const p of paths) {
     const text = await readFile(resolve(p), "utf8");

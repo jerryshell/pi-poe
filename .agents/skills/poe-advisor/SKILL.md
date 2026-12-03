@@ -1,6 +1,6 @@
 ---
 name: poe-advisor
-description: Path of Exile 国际服的成长建议：升级路线、宝石、天赋、换装、仓库与买价。当用户问「这件该不该换」「仓库里几条腰带」「背包里这件怎么处理」「能卖多少」「接下来该升什么」时使用。依赖 poe_grab / poe_compare / poe_build / poe_stash / poe_auth / poe_sync，以及可选的 PoB compare_items。
+description: Path of Exile 国际服的成长建议：升级路线、宝石、天赋、换装、仓库与买价。当用户问「这件该不该换」「仓库里几条腰带」「背包里这件怎么处理」「能卖多少」「接下来该升什么」时使用。依赖 poe_item / poe_compare / poe_build / poe_stash / poe_auth / poe_sync，以及可选的 PoB compare_items。
 ---
 
 # PoE 助手工作流
@@ -14,19 +14,19 @@ description: Path of Exile 国际服的成长建议：升级路线、宝石、�
 1. 如果 `.pi/poe/build-notes.md` 存在，先读它，确认当前 build 的词缀优先级。该文件是本地笔记，不入库。
 2. `poe_auth(action="status")`：有会话吗。
 3. 没有会话时，只用一句话索要 32 位 `POESESSID`，说明这是一次性的。不要列方案菜单。
-4. 有会话但今天未同步：`poe_sync()`，取角色、当前装备、仓库各槽位与背包成品。白板底子只计数；未鉴定物品 API 不给词缀，提示换图后重同步或 `Ctrl+C` 贴文本。
+4. 有会话但今天未同步：`poe_sync()`，取角色、当前装备、仓库各槽位与背包成品。白板底子只计数；未鉴定物品 API 不给词缀，提示换图后重同步，或让用户把物品文本贴过来。
 5. 没有角色快照：`poe_build(action="import")`，由 PoB 填生命与四抗。
 6. 需要看天赋时：`bun cli.ts tree --character <名字>` 拉取角色树。
 
 同步完成后，`poe_compare` 可以不带参数。快照中的 `resist` 由 PoB 计算，已包含当前装备。
 
-## 1. 抓取
+## 1. 物品文本
 
-用户在游戏内悬停物品按 `Ctrl+C`，随后调用 `poe_grab()`。一次按键读取一次剪贴板，不循环读取、不监听文件。
+物品只有一条来源：用户粘贴的文本。工具不读剪贴板，也不要求用户复制。
 
-- 用户直接粘贴文本：用 `poe_grab(text=...)`，不要要求重新复制。
-- 剪贴板内容不是物品：提示 `Ctrl+C`，并说明不是 `Ctrl+Alt+C`。
-- 抓当前装备时使用 `label="worn"`，候选沿用物品名作为标签。
+- 调用 `poe_item(text=...)`，text 传原文，从 `Item Class` 行开始。
+- 文本不完整时说明缺什么（`Item Class`、`Rarity` 或词缀行），不让用户重新复制。
+- 解析当前装备时使用 `label="worn"`，候选沿用物品名作为标签。
 - 中文客户端文本与高级词缀注解都可解析；两件同名物品用标签区分。
 
 ## 2. 成长问答
@@ -49,7 +49,7 @@ description: Path of Exile 国际服的成长建议：升级路线、宝石、�
 
 - 候选超过 2 件时工具自动排序，按输出顺序讲，不自行重排。
 - 珠宝没有在戴基线，工具只列词缀；判断结合快照里的 `mainSkill` 与本地构筑笔记。
-- 没有会话时退回 `poe_compare(worn="worn")`，配合 `poe_grab`。
+- 没有会话时退回 `poe_compare(worn="worn")`，配合 `poe_item`。
 
 任何天赋或专精结论，先用 `poe_tree` 查询，不凭记忆；节点收益用 `power`、路径用 `path`，两者需要先导入角色。
 

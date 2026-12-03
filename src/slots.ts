@@ -19,7 +19,7 @@ export type Slot =
 interface SlotDef {
   key: Slot;
   label: string;
-  /** 物品类别名，用于还原 Ctrl+C 文本。 */
+  /** 物品类别名，用于还原游戏内复制格式。 */
   itemClass: string;
   /** 图标类型路径的匹配规则。 */
   pattern: RegExp;
@@ -147,7 +147,7 @@ const CLASS_TO_SLOT: Record<string, Slot> = {
   盾: "shield",
 };
 
-/** 用 Ctrl+C 文本里的物品类别判断槽位。 */
+/** 用物品文本里的类别行判断槽位。 */
 export function slotOfClass(itemClass: string): Slot | null {
   return CLASS_TO_SLOT[itemClass.trim().toLowerCase()] ?? null;
 }

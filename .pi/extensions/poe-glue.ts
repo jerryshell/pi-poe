@@ -2,7 +2,7 @@
  * poe-glue：Pi 与 Path of Exile 之间的薄胶水层。
  *
  * 规则与合规边界见 AGENTS.md，这里只记实现取舍：
- *  1. 物品只来自用户按键后的剪贴板，所以不设 watcher、不做轮询；
+ *  1. 物品只来自用户粘贴的文本，不读剪贴板、不做轮询；
  *  2. 数值判断只做可加减的轴，其余标成未量化交给 PoB；
  *  3. 仓库读取依赖一次保存的会话，之后全自动。
  */
@@ -36,7 +36,6 @@ import {
   searchNodes,
   shortestPath,
 } from "../../src/tree.ts";
-import { readClipboard } from "../../src/clipboard.ts";
 import { readToolOutcome } from "../../src/tool-result.ts";
 import {
   addStoredItem,
@@ -101,33 +100,30 @@ export default function (pi: ExtensionAPI) {
     }
   });
 
-  // === 工具：抓取 ===
+  // === 工具：物品 ===
 
   pi.registerTool({
-    name: "poe_grab",
-    label: "PoE: 抓取物品",
+    name: "poe_item",
+    label: "PoE: 解析物品",
     description:
-      "读取系统剪贴板并解析一件 Path of Exile 物品。用户需要在游戏里把鼠标悬停在物品上按 Ctrl+C，然后调用本工具。也可以直接用 text 参数传入物品文本。",
-    promptSnippet: "读取剪贴板里的 PoE 物品文本并解析（Ctrl+C 之后调用）",
+      "解析用户粘贴的一件 Path of Exile 物品文本。text 必填，从 Item Class 行开始整段传入。",
+    promptSnippet: "解析用户粘贴的物品文本（text 必填）",
     promptGuidelines: [
-      "Use poe_grab after the user says they copied an item in game (Ctrl+C); it reads the clipboard exactly once.",
-      "Use poe_grab with text= when the user pastes item text directly, instead of asking them to copy it again.",
+      "Use poe_item when the user pastes item text; never ask them to copy it into the clipboard.",
+      "Pass the pasted text verbatim, including the Item Class and Rarity lines.",
     ],
     parameters: Type.Object({
-      text: Type.Optional(Type.String({ description: "物品文本；省略则读系统剪贴板" })),
+      text: Type.String({ description: "物品文本，从 Item Class 行开始整段传入" }),
       label: Type.Optional(Type.String({ description: "存档标签，默认用物品名" })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-      let text = params.text?.trim() ?? "";
-      if (!text) {
-        text = await readClipboard();
-      }
+      const text = params.text.trim();
       if (!looksLikeItem(text)) {
         return {
           content: [
             {
               type: "text",
-              text: "剪贴板里不是 PoE 物品文本。确认游戏内鼠标悬停在物品上按了 Ctrl+C（不是 Ctrl+Alt+C），再试一次；也可以直接把文本贴给我。",
+              text: "不是可识别的物品文本。需要从 Item Class 行开始的完整内容，含 Rarity 与词缀行。",
             },
           ],
           details: { ok: false },
@@ -231,7 +227,7 @@ export default function (pi: ExtensionAPI) {
           content: [
             {
               type: "text",
-              text: `没有${def.label}候选。先 poe_sync()，或在游戏内 Ctrl+C 后 poe_grab。`,
+              text: `没有${def.label}候选。先 poe_sync()，或把候选物品文本贴过来。`,
             },
           ],
           details: { ok: false },
@@ -673,7 +669,7 @@ ${describeBuild(build)}`,
             content: [
               {
                 type: "text",
-                text: `没有可用的${def.label}基线：先 poe_sync()，或 poe_grab 当前装备。`,
+                text: `没有可用的${def.label}基线：先 poe_sync()，或把当前装备的文本贴过来。`,
               },
             ],
             details: { ok: false },
@@ -823,7 +819,7 @@ ${describeBuild(build)}`,
       "用已保存的会话同步角色、当前装备、仓库与背包候选，并直接给出可换清单。之后 poe_compare 可省略参数。",
     promptSnippet: "同步角色与仓库/背包候选，并给出结论",
     promptGuidelines: [
-      "Use poe_sync at the start of any stash or belt question; it removes clipboard work.",
+      "Use poe_sync at the start of any stash or belt question; it removes manual pasting.",
       "Use poe_sync(force=true) only when the stash changed and the cache is stale.",
     ],
     parameters: Type.Object({

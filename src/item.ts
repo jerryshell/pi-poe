@@ -1,7 +1,7 @@
 /**
- * PoE 物品文本解析器（Ctrl+C 复制格式）。
+ * PoE 物品文本解析器（游戏内复制格式）。
  *
- * 只做「结构化」这一件事：把剪贴板文本拆成 header / requirements / mods，
+ * 只做「结构化」这一件事：把整段物品文本拆成 header / requirements / mods，
  * 并抽取可以直接相加减的数值轴（生命、抗性、属性、移速…）。
  * 不做数值推断——那属于 evaluate.ts 或 Path of Building 的职责。
  */

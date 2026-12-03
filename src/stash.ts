@@ -282,7 +282,7 @@ const FRAME_RARITY: Record<number, string> = {
 
 // === 文本还原 ===
 
-/** 把 API 返回的物品还原成 Ctrl+C 文本，直接喂给 parseItem。 */
+/** 把 API 返回的物品还原成游戏内复制格式，直接喂给 parseItem。 */
 export function stashItemToText(item: StashItem, itemClass = "Belts"): string {
   const rarity = FRAME_RARITY[item.frameType] ?? "Rare";
   const lines: string[] = [`Item Class: ${itemClass}`];
