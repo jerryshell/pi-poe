@@ -76,6 +76,16 @@ function oneLine(item: ParsedItem): string {
   return parts.join(" · ") || "无可量化词缀";
 }
 
+/** 状态栏固定两段：当前 build 名、存档件数。写过 .pi/poe 之后都要刷新。 */
+async function refreshStatus(ctx: {
+  cwd: string;
+  ui: { setStatus(id: string, text: string): void };
+}) {
+  const [build, items] = await Promise.all([loadBuildFile(ctx.cwd), loadStoredItems(ctx.cwd)]);
+  const name = build?.name ?? "未配置 build";
+  ctx.ui.setStatus("poe", `PoE: ${name}${items.length > 0 ? ` · 存档 ${items.length} 件` : ""}`);
+}
+
 function pickByLabel(items: { label: string; raw: string }[], label: string | undefined) {
   if (!label) return items[0];
   const needle = label.toLowerCase();
@@ -90,14 +100,7 @@ export default function (pi: ExtensionAPI) {
   // === 生命周期 ===
 
   pi.on("session_start", async (_event, ctx) => {
-    const build = await loadBuildFile(ctx.cwd);
-    const items = await loadStoredItems(ctx.cwd);
-    if (build || items.length > 0) {
-      ctx.ui.setStatus(
-        "poe",
-        `PoE: ${items.length} 件物品${build ? ` · ${build.name ?? "build"}` : ""}`,
-      );
-    }
+    await refreshStatus(ctx);
   });
 
   // === 工具：物品 ===
@@ -132,6 +135,7 @@ export default function (pi: ExtensionAPI) {
       }
       const item = parseItem(text);
       const stored = await addStoredItem(ctx.cwd, item, params.label);
+      await refreshStatus(ctx);
       return {
         content: [
           {
@@ -494,7 +498,7 @@ ${list}
               "由 PoB 角色导入生成。属性与技能石需求未导入，换装时用 compare_items 检查 warnings。",
           };
           await saveBuildFile(ctx.cwd, build);
-          ctx.ui.setStatus("poe", `PoE: ${build.name}`);
+          await refreshStatus(ctx);
 
           return {
             content: [
@@ -553,7 +557,7 @@ ${list}
         };
       }
       await saveBuildFile(ctx.cwd, build);
-      ctx.ui.setStatus("poe", `PoE: ${build.name ?? "build"}`);
+      await refreshStatus(ctx);
       return {
         content: [
           {
@@ -1105,6 +1109,7 @@ ${describeBuild(build)}`,
       const sub = (args ?? "").trim();
       if (sub === "clear") {
         await clearStoredItems(ctx.cwd);
+        await refreshStatus(ctx);
         ctx.ui.notify("已清空 .pi/poe/items.json", "info");
         return;
       }
