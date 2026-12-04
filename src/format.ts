@@ -86,6 +86,13 @@ function wornAbility(item: ParsedItem): string {
   return bits.join(" · ") || "无词缀";
 }
 
+/** 候选名：孔位够四连时直接标出来，换装判断先看连数再看词缀。 */
+function candidateLabel(item: ParsedItem): string {
+  const links = item.links ?? 0;
+  const name = summarize(item);
+  return links >= 4 ? `${name}（${links} 连）` : name;
+}
+
 function badge(r: CandidateResult): string {
   if (r.verdict === "换") return "✅ 换";
   if (r.verdict === "不换") return "❌ 不换";
@@ -117,7 +124,7 @@ export function renderTable(results: CandidateResult[]): string[] {
   out.push(`| --- | --- | --- | --- | --- | --- |`);
   for (const r of results) {
     out.push(
-      `| ${summarize(r.item)} | ${badge(r)} | ${signed(r.dLife)} | ${signed(r.dEs)} | ${resCell(r)} | ${priceCell(r)} |`,
+      `| ${candidateLabel(r.item)} | ${badge(r)} | ${signed(r.dLife)} | ${signed(r.dEs)} | ${resCell(r)} | ${priceCell(r)} |`,
     );
   }
   return out;

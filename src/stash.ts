@@ -63,6 +63,10 @@ export interface StashItem {
   enchantMods?: string[];
   utilityMods?: string[];
   corrupted?: boolean;
+  /** 孔数；仓库接口只在有孔时给。 */
+  sockets?: number;
+  /** 最长连线孔数：找四连/五连底子靠它。 */
+  links?: number;
 }
 
 interface RawTab {
@@ -91,6 +95,19 @@ interface RawItem {
   enchantMods?: RawMod[];
   utilityMods?: RawMod[];
   corrupted?: boolean;
+  sockets?: { group?: number; sColour?: string; colour?: string }[];
+}
+
+/** 仓库原始物品的孔数与最长连线；没有孔位时返回 0。 */
+function socketSummary(item: RawItem): { sockets: number; links: number } {
+  const sockets = item.sockets ?? [];
+  if (sockets.length === 0) return { sockets: 0, links: 0 };
+  const groups = new Map<number, number>();
+  for (const socket of sockets) {
+    const key = socket.group ?? 0;
+    groups.set(key, (groups.get(key) ?? 0) + 1);
+  }
+  return { sockets: sockets.length, links: Math.max(...groups.values()) };
 }
 
 // === 状态 ===
@@ -224,6 +241,8 @@ async function collectTab(
     enchantMods: modLines(item.enchantMods),
     utilityMods: modLines(item.utilityMods),
     corrupted: item.corrupted,
+    sockets: socketSummary(item).sockets,
+    links: socketSummary(item).links,
   }));
 }
 
@@ -293,6 +312,7 @@ export function stashItemToText(item: StashItem, itemClass = "Belts"): string {
     lines.push(item.typeLine || item.baseType);
   }
   if (item.ilvl != null) lines.push("--------", `Item Level: ${item.ilvl}`);
+  if (item.sockets) lines.push(`Sockets: ${item.sockets} (${item.links ?? item.sockets}-link)`);
   const section = (label: string, mods?: RawMod[]) => {
     if (!mods || mods.length === 0) return;
     lines.push("--------");

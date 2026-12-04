@@ -113,6 +113,10 @@ export interface ParsedItem {
   baseType: string;
   itemLevel?: number;
   quality?: number;
+  /** 孔数：换装时四连/五连比词缀更关键。 */
+  sockets?: number;
+  /** 最长连线条数（同一 group 内相邻的孔）。 */
+  links?: number;
   requirements: { level?: number; str?: number; dex?: number; int?: number };
   mods: { text: string; kind: ModKind }[];
   stats: StatBlock;
@@ -487,10 +491,24 @@ export function parseItem(raw: string): ParsedItem {
       continue;
     }
 
+    if (/^(Sockets|插槽)\s*[:：]/i.test(head)) {
+      // 两种写法都认：游戏内 `B-B-B-R`（空格分组）与仓库生成的 `5 (5-link)`
+      const compact = head.replace(/^[^:：]*[:：]\s*/, "");
+      const linkMatch = compact.match(/\((\d+)-link\)/i);
+      const colors = compact.replace(/\(.*?\)/g, "").trim();
+      if (linkMatch) {
+        item.links = +linkMatch[1];
+        item.sockets = firstNumber(colors) ?? item.links;
+      } else {
+        const groups = colors.split(/\s+/).filter(Boolean);
+        item.sockets = groups.reduce((sum, g) => sum + g.replace(/-/g, "").length, 0);
+        item.links = Math.max(0, ...groups.map((g) => g.replace(/-/g, "").length));
+      }
+      continue;
+    }
+
     if (
-      /^(Sockets|Level|Map Tier|Stack Size|League|Radius|插槽|闪避值|能量护盾|护甲|闪避等级)\s*[:：]/i.test(
-        head,
-      )
+      /^(Level|Map Tier|Stack Size|League|Radius|闪避值|能量护盾|护甲|闪避等级)\s*[:：]/i.test(head)
     ) {
       continue;
     }

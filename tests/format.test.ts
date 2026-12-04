@@ -53,3 +53,63 @@ describe("多基线报告", () => {
     expect(report).toContain("基准：Doom Cinch（逐条取更合适的槽位）");
   });
 });
+
+describe("孔位信息", () => {
+  test("游戏内孔色写法解出孔数与四连", () => {
+    const item = parseItem(
+      [
+        "Item Class: Body Armours",
+        "Rarity: Rare",
+        "Test Chest",
+        "Chainmail Tunic",
+        "--------",
+        "Sockets: B-B-B-R B",
+        "--------",
+        "+30 to maximum Life",
+      ].join("\n"),
+    );
+    expect(item.sockets).toBe(5);
+    expect(item.links).toBe(4);
+  });
+
+  test("仓库还原写法解出孔数与连数", () => {
+    const item = parseItem(
+      [
+        "Item Class: Body Armours",
+        "Rarity: Rare",
+        "Ghost Chest",
+        "Silken Vest",
+        "--------",
+        "Sockets: 5 (5-link)",
+        "--------",
+        "+60 to maximum Life",
+      ].join("\n"),
+    );
+    expect(item.sockets).toBe(5);
+    expect(item.links).toBe(5);
+  });
+
+  test("四连以上在候选表里直接标出", () => {
+    const linked = parseItem(
+      [
+        "Item Class: Body Armours",
+        "Rarity: Rare",
+        "Linked Chest",
+        "Chainmail Tunic",
+        "--------",
+        "Sockets: 4 (4-link)",
+        "--------",
+        "+40 to maximum Life",
+        "+20% to Fire Resistance",
+      ].join("\n"),
+    );
+    const plain = parseItem(read("fixtures/belts/00-worn.txt"));
+    const rows = compareAll(
+      worn,
+      [linked, plain].map((item) => item),
+      build,
+    );
+    const lines = renderTable(rows.slice(0, 1));
+    expect(lines.join("\n")).toContain("4 连");
+  });
+});
