@@ -31,7 +31,7 @@ import {
   loadSession,
   saveSession,
 } from "../../src/session.ts";
-import { countBySlot, syncAll } from "../../src/sync.ts";
+import { countBySlot, syncAll, type SyncState } from "../../src/sync.ts";
 import { compareSlot, compareWith } from "../../src/slot-compare.ts";
 import { SLOT_DEFS, slotDef, type Slot } from "../../src/slots.ts";
 import {
@@ -81,6 +81,32 @@ async function refreshStatus(ctx: {
 }) {
   const build = await loadBuildFile(ctx.cwd);
   ctx.ui.setStatus("poe", `PoE: ${build?.name ?? "未配置 build"}`);
+}
+
+/** 在戴装备的孔位与宝石：数据来自角色接口，不必再跑 PoB 导入。 */
+function wornLayout(state: SyncState): string[] {
+  const lines: string[] = [];
+  const worn = (state.worn ?? {}) as Record<string, string[]>;
+  for (const [slot, texts] of Object.entries(worn)) {
+    for (const text of texts ?? []) {
+      const item = parseItem(text);
+      if (!item.sockets) continue;
+      const gems = item.socketed ?? [];
+      const filled = gems.filter(Boolean);
+      if (filled.length === 0) {
+        lines.push(
+          `- ${slotDef(slot as Slot).label} ${item.name}：${item.sockets} 孔 ${item.links} 连，全空`,
+        );
+        continue;
+      }
+      lines.push(
+        `- ${slotDef(slot as Slot).label} ${item.name}（${item.sockets} 孔 ${item.links} 连）：${gems
+          .map((gem, index) => `${index + 1}. ${gem || "空"}`)
+          .join(" · ")}`,
+      );
+    }
+  }
+  return lines.length > 0 ? ["", "装配：", ...lines] : [];
 }
 
 export default function (pi: ExtensionAPI) {
@@ -896,6 +922,8 @@ ${describeBuild(build)}`,
             (row) =>
               `- ${row.label}：仓库 ${row.candidates} 条${row.worn > 0 ? `，在戴 ${row.worn}` : ""}`,
           ),
+          ...(state.gold != null ? [`金币：${state.gold}`] : []),
+          ...wornLayout(state),
         ];
 
         const build = await loadBuildFile(ctx.cwd);

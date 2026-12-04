@@ -171,6 +171,8 @@ interface RawCharacterItem {
 
 interface CharacterItems {
   items: RawCharacterItem[];
+  /** 金币：洗点要用，记录一次省得再问。 */
+  gold?: number;
   /**
    * 会话是否真的生效。
    * 过期的 POESESSID 不会报错，接口只是换回未登录版本：只给装备、不给背包，
@@ -234,6 +236,7 @@ export async function getCharacterState(
   return {
     items: Array.isArray(data?.items) ? (data.items as RawCharacterItem[]) : [],
     authenticated: data?.inventory != null,
+    gold: Number.isFinite(Number(data?.inventory?.gold)) ? Number(data.inventory.gold) : undefined,
   };
 }
 

@@ -51,7 +51,9 @@ export const SLOT_DEFS: SlotDef[] = [
     label: "头盔",
     itemClass: "Helmets",
     pattern: /\/Armours\/Helmets\//i,
-    wornIds: ["Helmet"],
+    // 角色接口里头盔的 inventoryId 是 Helm，不是 Helmet；
+    // 只写 Helmet 会导致头盔永远没有在戴基线
+    wornIds: ["Helm", "Helmet"],
   },
   {
     key: "body",

@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { renderMultiWornReport, renderTable } from "../src/format.ts";
 import { compareAll, type BuildContext } from "../src/evaluate.ts";
 import { parseItem } from "../src/item.ts";
+import { SLOT_DEFS } from "../src/slots.ts";
 import { stashItemToText, toStashItem } from "../src/stash.ts";
 import { extractSessionFromHar } from "../src/session.ts";
 
@@ -263,5 +264,51 @@ describe("HAR 取会话", () => {
     const found = extractSessionFromHar(harWithCookie());
     expect(found.sessid).toBeUndefined();
     expect(found.sanitized).toBe(true);
+  });
+});
+
+describe("孔位与宝石", () => {
+  test("socketedItems 按孔序还原成 Socket 行，并能读回", () => {
+    const item = toStashItem(
+      {
+        name: "Wanderlust",
+        typeLine: "Wool Shoes",
+        baseType: "Wool Shoes",
+        frameType: 3,
+        sockets: [{ group: 0 }, { group: 0 }, { group: 0 }],
+        socketedItems: [
+          { typeLine: "Absolution" },
+          { typeLine: "Minion Damage Support" },
+          { typeLine: "Physical to Lightning Support" },
+        ],
+      },
+      "装备",
+    );
+    expect(item.gems).toEqual([
+      "Absolution",
+      "Minion Damage Support",
+      "Physical to Lightning Support",
+    ]);
+    const parsed = parseItem(stashItemToText(item, "Boots"));
+    expect(parsed.socketed).toEqual([
+      "Absolution",
+      "Minion Damage Support",
+      "Physical to Lightning Support",
+    ]);
+  });
+
+  test("没有需求的物品不会输出空 Requirements 段", () => {
+    const text = stashItemToText(
+      toStashItem({ name: "Wanderlust", typeLine: "Wool Shoes", frameType: 3, ilvl: 14 }, "装备"),
+      "Boots",
+    );
+    expect(text).not.toContain("Requirements:");
+  });
+});
+
+describe("在戴装备识别", () => {
+  test("头盔的 inventoryId 是 Helm，不是 Helmet", () => {
+    const def = SLOT_DEFS.find((entry) => entry.key === "helmet");
+    expect(def?.wornIds).toContain("Helm");
   });
 });

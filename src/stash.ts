@@ -16,7 +16,7 @@ import { slotOf, type Slot } from "./slots.ts";
 
 const BASE = "https://www.pathofexile.com";
 const TAB_TTL_MS = 15 * 60 * 1000;
-const THROTTLE_MS = 600;
+const THROTTLE_MS = 1000;
 const MAX_TABS = 120;
 
 // === 类型 ===
@@ -75,6 +75,8 @@ export interface StashItem {
   defences?: { armour?: number; evasion?: number; energyShield?: number };
   /** 品质：影响护甲/闪避数值，比较时顺手带上。 */
   quality?: number;
+  /** 每个孔里的宝石，按孔位顺序；空孔留空字符串。 */
+  gems?: string[];
 }
 
 interface RawTab {
@@ -104,6 +106,7 @@ interface RawItem {
   utilityMods?: RawMod[];
   corrupted?: boolean;
   sockets?: { group?: number; sColour?: string; colour?: string }[];
+  socketedItems?: { typeLine?: string; name?: string; baseType?: string }[];
   requirements?: { name?: string; values?: [string, number][] }[];
   properties?: { name?: string; values?: [string, number][] }[];
 }
@@ -114,6 +117,18 @@ function requirementOf(item: RawItem, name: string): number | undefined {
   const raw = entry?.values?.[0]?.[0];
   const value = raw == null ? NaN : Number(raw);
   return Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+/**
+ * 孔位 → 宝石。
+ * 接口按孔的顺序给 socketedItems，长度与 sockets 对齐；
+ * 装配问题（哪个孔放什么）不必再走 PoB 导入。
+ */
+function gemLayout(item: RawItem): string[] | undefined {
+  const sockets = item.sockets ?? [];
+  const gems = item.socketedItems ?? [];
+  if (sockets.length === 0 || gems.length === 0) return undefined;
+  return sockets.map((_, index) => gems[index]?.typeLine ?? gems[index]?.baseType ?? "");
 }
 
 /** 从 properties 里取一项数值（护甲、闪避、护盾、品质）。 */
@@ -170,7 +185,12 @@ function ua(): string {
 }
 
 async function request(creds: StashCreds, league: string, tabIndex: number): Promise<any> {
-  const params = new URLSearchParams({ league, tabIndex: String(tabIndex), tabs: "1" });
+  // 官网只在取 tab 列表时传 tabs=1，之后每页都传 tabs=0，避免每次都回传整份 tabs
+  const params = new URLSearchParams({
+    league,
+    tabIndex: String(tabIndex),
+    tabs: tabIndex === 0 ? "1" : "0",
+  });
   if (creds.account) params.set("accountName", creds.account);
   const res = await fetch(`${BASE}/character-window/get-stash-items?${params.toString()}`, {
     headers: {
@@ -287,6 +307,7 @@ export function toStashItem(raw: RawItem, tab: string): StashItem {
       energyShield: propertyOf(raw, "Energy Shield"),
     },
     quality: propertyOf(raw, "Quality"),
+    gems: gemLayout(raw),
     reqLevel: requirementOf(raw, "Level"),
     reqAttrs: {
       str: requirementOf(raw, "Str"),
@@ -363,6 +384,9 @@ export function stashItemToText(item: StashItem, itemClass = "Belts"): string {
   }
   if (item.ilvl != null) lines.push("--------", `Item Level: ${item.ilvl}`);
   if (item.sockets) lines.push(`Sockets: ${item.sockets} (${item.links ?? item.sockets}-link)`);
+  (item.gems ?? []).forEach((gem, index) => {
+    if (gem) lines.push(`Socket ${index + 1}: ${gem}`);
+  });
   const defenceLines: string[] = [];
   if (item.quality) defenceLines.push(`Quality: +${item.quality}%`);
   if (item.defences?.armour) defenceLines.push(`Armour: ${item.defences.armour}`);
@@ -370,7 +394,8 @@ export function stashItemToText(item: StashItem, itemClass = "Belts"): string {
   if (item.defences?.energyShield)
     defenceLines.push(`Energy Shield: ${item.defences.energyShield}`);
   if (defenceLines.length > 0) lines.push(...defenceLines);
-  if (item.reqLevel || item.reqAttrs) {
+  const attrs = item.reqAttrs ?? {};
+  if (item.reqLevel || attrs.str || attrs.dex || attrs.int) {
     lines.push("--------", "Requirements:");
     if (item.reqLevel) lines.push(`Level: ${item.reqLevel}`);
     if (item.reqAttrs?.str) lines.push(`Str: ${item.reqAttrs.str}`);

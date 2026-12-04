@@ -30,6 +30,8 @@ export interface SyncState {
   bagBases?: number;
   /** 背包未鉴定：API 不给词缀，需重同步或手动贴文本。 */
   bagUnidentified?: number;
+  /** 金币：洗点要用。 */
+  gold?: number;
   /** 是否有付费仓库页。只影响能否上架；免费账号仍可买入。 */
   premiumTabs?: boolean;
   syncedAt: string;
@@ -160,6 +162,7 @@ export async function syncAll(options: SyncOptions = {}): Promise<SyncState> {
     stashTabs,
     bagItems,
     bagBases,
+    gold: state.gold,
     bagUnidentified,
     premiumTabs,
     syncedAt: new Date().toISOString(),

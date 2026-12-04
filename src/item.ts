@@ -117,6 +117,8 @@ export interface ParsedItem {
   sockets?: number;
   /** 最长连线条数（同一 group 内相邻的孔）。 */
   links?: number;
+  /** 每孔里的宝石，按孔序；空孔是空字符串。 */
+  socketed?: string[];
   requirements: { level?: number; str?: number; dex?: number; int?: number };
   mods: { text: string; kind: ModKind }[];
   stats: StatBlock;
@@ -515,6 +517,13 @@ export function parseItem(raw: string): ParsedItem {
   for (const line of blocks.flat()) {
     const text = line.trim();
     if (/^(Sockets|插槽)\s*[:：]/i.test(text)) applySockets(item, text);
+    const gem = text.match(/^Socket\s*(\d+)\s*[:：]\s*(.+)$/i);
+    if (gem) {
+      const index = Number(gem[1]) - 1;
+      const list = (item.socketed ??= []);
+      while (list.length <= index) list.push("");
+      list[index] = gem[2].trim();
+    }
     // 游戏内是单行：`Requires Level 21, 34 Str, 34 Int`
     if (/^Requires Level/i.test(text)) applyRequiresLine(item, text);
     // 装备自带的护甲/闪避/护盾来自属性行，不是词缀；漏掉会把胸甲的护盾算成 0
