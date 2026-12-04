@@ -170,3 +170,26 @@ describe("原始物品还原", () => {
     expect(item.requirements.level).toBe(21);
   });
 });
+
+describe("游戏内单行需求", () => {
+  test("Requires Level 一行能解出等级与属性", () => {
+    const item = parseItem(
+      [
+        "Item Class: Body Armours",
+        "Rarity: Rare",
+        "Gale Keep",
+        "Chainmail Doublet",
+        "--------",
+        "Armour: 171",
+        "Energy Shield: 44",
+        "--------",
+        "Requires Level 21, 34 Str, 34 Int",
+        "--------",
+        "+20% to Cold Resistance",
+      ].join("\n"),
+    );
+    expect(item.requirements.level).toBe(21);
+    expect(item.requirements.str).toBe(34);
+    expect(item.requirements.int).toBe(34);
+  });
+});

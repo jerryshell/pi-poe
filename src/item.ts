@@ -404,6 +404,20 @@ function applyChineseStatLine(stats: StatBlock, rawLine: string): boolean {
 
 // === 物品解析 ===
 
+/** 解析游戏内的单行需求：`Requires Level 21, 34 Str, 34 Int`。 */
+function applyRequiresLine(item: ParsedItem, line: string): void {
+  const level = line.match(/Level\s*(\d+)/i);
+  if (level) item.requirements.level = +level[1];
+  for (const [label, key] of [
+    ["Str", "str"],
+    ["Dex", "dex"],
+    ["Int", "int"],
+  ] as const) {
+    const hit = line.match(new RegExp(`(\\d+)\\s*${label}`, "i"));
+    if (hit) item.requirements[key] = +hit[1];
+  }
+}
+
 /**
  * 孔位行两种写法都认：游戏内 `B-B-B-R B`（空格分组）与仓库生成的 `5 (5-link)`。
  * 空格把不同连线分开，所以最长那段就是最大连数。
@@ -481,8 +495,9 @@ export function parseItem(raw: string): ParsedItem {
   // 孔位行可能在独立分区，也可能跟 Item Level 同段，先整体扫一遍
   for (const line of blocks.flat()) {
     const text = line.trim();
-    if (!/^(Sockets|插槽)\s*[:：]/i.test(text)) continue;
-    applySockets(item, text);
+    if (/^(Sockets|插槽)\s*[:：]/i.test(text)) applySockets(item, text);
+    // 游戏内是单行：`Requires Level 21, 34 Str, 34 Int`
+    if (/^Requires Level/i.test(text)) applyRequiresLine(item, text);
   }
 
   for (const block of blocks.slice(1)) {
