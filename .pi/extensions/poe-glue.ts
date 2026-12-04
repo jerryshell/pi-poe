@@ -453,10 +453,45 @@ ${list}
             await new Promise((resolve) => setTimeout(resolve, 1200));
             statsText = await callPob("lua_get_stats", { category: "all" });
           }
+          // PoB 的角色导入不保证把主连设成「主组」：实测出现过主组落在盾牌的
+          // Flame Dash + Holy Flame Totem 上，于是导入报的主技能和后续 DPS 全跟着错。
+          // 逐个组设为组长各算一次，取伤害最高的一组固定为主组。
           let mainSkill: string | undefined;
+          let mainGroup: number | undefined;
           try {
-            const setup = await callPob("get_skill_setup", {});
-            mainSkill = setup.match(/Active Skills:\s*(.+)/)?.[1]?.trim();
+            const setup = await callPob("get_skill_setup", { main_only: false });
+            const chunks = setup.split(/\*\*Group (\d+)[^\n]*\*\*/).slice(1);
+            const groups: { index: number; skill?: string }[] = [];
+            for (let i = 0; i < chunks.length; i += 2) {
+              groups.push({
+                index: Number(chunks[i]),
+                skill: chunks[i + 1]
+                  ?.match(/Active Skills:\s*(.+)/)?.[1]
+                  ?.split(",")[0]
+                  ?.trim(),
+              });
+            }
+            let best = -1;
+            for (const group of groups) {
+              if (!group.skill) continue;
+              try {
+                await callPob("set_main_skill", { group_index: group.index });
+                const text = await callPob("lua_get_stats", { category: "offense" });
+                const num = (key: string) => {
+                  const n = Number(text.match(new RegExp(`^${key}: (.+)$`, "m"))?.[1]);
+                  return Number.isFinite(n) ? n : 0;
+                };
+                const score = Math.max(num("TotalDPS"), num("MinionCombinedDPS"));
+                if (score > best) {
+                  best = score;
+                  mainSkill = group.skill;
+                  mainGroup = group.index;
+                }
+              } catch {
+                /* 单组算不出来就跳过 */
+              }
+            }
+            if (mainGroup != null) await callPob("set_main_skill", { group_index: mainGroup });
           } catch {
             /* 主技能拿不到不影响导入 */
           }
@@ -513,7 +548,7 @@ ${list}
               {
                 type: "text",
                 text: [
-                  `已导入：${build.name}（${build.class ?? "?"} ${build.level ?? "?"}${build.mainSkill ? ` · ${build.mainSkill}` : ""}）`,
+                  `已导入：${build.name}（${build.class ?? "?"} ${build.level ?? "?"}${build.mainSkill ? ` · ${build.mainSkill}` : ""}${mainGroup != null ? `（主组 ${mainGroup}）` : ""}）`,
                   `生命 ${build.life} · 护盾 ${build.energyShield ?? 0} · 火 ${build.resist.fire} / 冰 ${build.resist.cold} / 电 ${build.resist.lightning} / 混 ${build.resist.chaos}`,
                   "未导入：属性与技能石需求。换装后用 compare_items 看 warnings。",
                   `已保存到 ${buildPath(ctx.cwd)}`,
