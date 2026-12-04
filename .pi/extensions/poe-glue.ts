@@ -1,10 +1,9 @@
 /**
  * poe-glue：Pi 与 Path of Exile 之间的薄胶水层。
  *
- * 规则与合规边界见 AGENTS.md，这里只记实现取舍：
- *  1. 物品只来自用户粘贴的文本，不读剪贴板、不做轮询；
- *  2. 数值判断只做可加减的轴，其余标成未量化交给 PoB；
- *  3. 仓库读取依赖一次保存的会话，之后全自动。
+ * 这里只做编排与渲染：判定在 src/，状态文件在 .pi/poe/，契约与边界见 AGENTS.md。
+ *  - PoB 一律经 ctx.executeTool 调用，正文走 readToolOutcome；
+ *  - MCP 缺席时降级成文字提示，不假装算过。
  */
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -148,7 +147,7 @@ export default function (pi: ExtensionAPI) {
     name: "poe_item",
     label: "PoE: 解析物品",
     description:
-      "解析用户粘贴的一件 Path of Exile 物品文本，只返回摘要与数值，不落盘。text 必填，从 Item Class 行开始整段传入。",
+      "解析用户粘贴的一件 Path of Exile 物品文本，只返回摘要与数值，不写入文件。text 必填，从 Item Class 行开始整段传入。",
     promptSnippet: "解析用户粘贴的物品文本（text 必填）",
     promptGuidelines: [
       "Use poe_item when the user pastes item text; never ask them to copy it into the clipboard.",
@@ -979,6 +978,7 @@ ${describeBuild(build)}`,
     promptSnippet: "同步角色与仓库/背包候选，并给出结论",
     promptGuidelines: [
       "Use poe_sync at the start of any stash or belt question; it removes manual pasting.",
+      "A stale character snapshot is re-imported automatically; do not ask for poe_build(import) after a level-up.",
       "Use poe_sync(force=true) only when the stash changed and the cache is stale.",
     ],
     parameters: Type.Object({

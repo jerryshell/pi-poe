@@ -1,6 +1,6 @@
 /**
  * 天赋树数据：官方 skilltree-export 的本地缓存与查询。
- * 任何天赋结论都走这里，不凭记忆。数据源是 GGG 的 Data Exports 列表。
+ * 数据源是 GGG 的 Data Exports 列表。
  */
 
 import { readFile, stat, writeFile } from "node:fs/promises";

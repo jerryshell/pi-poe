@@ -24,7 +24,7 @@ Path of Exile 国际服的成长助手，运行在 Pi 终端里。
 git clone git@github.com:jerryshell/pi-poe.git
 cd pi-poe
 bun install
-bun run verify                   # lint + 类型检查 + 测试
+bun run verify                   # lint + 类型检查 + fallow + 测试
 pwsh scripts/setup-pob.ps1      # 可选，但换装数值依赖它
 pi
 ```
@@ -50,18 +50,19 @@ pi
 | --- | --- | --- |
 | 安装 | `bun install` | Bun |
 | 测试 | `bun test` | Bun test |
-| 类型检查 | `bun run typecheck` | `bun check`，多核，替代 tsc |
+| 类型检查 | `bun run typecheck` | `bun check` |
 | 代码检查 | `bun run lint` | Oxlint |
 | 格式化 | `bun run fmt` | Oxfmt，宽度 100 |
 | 无用代码 | `bun run analyze` | Fallow dead-code |
-| 重复代码 | `bun run analyze:dupes` | 阈值 5% |
+| 重复代码 | `bun run analyze:dupes` | Fallow dupes |
 | 依赖环 | `bun run analyze:architecture` | 循环与边界 |
 | 复杂度 | `bun run analyze:health` | 只报告 |
 | 安全候选 | `bun run analyze:security` | 只报告 |
-| 全量检查 | `bun run verify` | lint + typecheck + fallow + test |
+| 全量检查 | `bun run verify` | lint + typecheck + fallow + test + 换行/路径检查 |
+| 路径检查 | `bun run check:paths` | 文档与配置不得出现绝对路径 |
 | 单文件 CLI | `bun run build:cli` | 产出 `dist/pi-poe.exe`，自带运行时 |
 
-测试目录由 `bunfig.toml` 限定为 `tests/`，不会再扫到 `vendor/`。
+测试目录：`tests/`（见 `bunfig.toml`）；各 gate 的阈值与规则见 [AGENTS.md](AGENTS.md) 第 7 节。
 
 ## 首次配置
 
@@ -75,23 +76,18 @@ bun cli.ts auth <32 位 POESESSID> [--account 账号名]
 
 登出官网会让会话失效，重新保存一次即可。
 
-### 之后只提问
+之后只提问：
 
 ```text
 > 仓库里有几条腰带？该戴哪条，剩下的怎么处理
 ```
 
-助手会自动执行 `poe_sync()` → `poe_build(action="import")` → `poe_compare()`，然后给出排序与处置建议。
-
-手动触发同样的顺序：
+助手会自己跑 `poe_sync()` 与 `poe_compare()`；手动触发时同样只有两步：
 
 ```text
 poe_sync()
-poe_build(action="import", character="角色名")   # 首次、或换了角色
 poe_compare()
 ```
-
-快照等级落后时不必手动补：`poe_sync`、`poe_compare`、`poe_stash` 的 `rank` 会先补导一次再比较。
 
 ## 对话工具
 
@@ -99,8 +95,8 @@ poe_compare()
 | --- | --- | --- |
 | `poe_auth` | 保存、检查或清除会话 | 首次配置，或会话失效后 |
 | `poe_sync` | 同步角色、当前装备、仓库各槽位与背包成品，并给出可换清单 | 每次开始问仓库问题时 |
-| `poe_item` | 解析粘贴的物品文本，不存档 | 没有会话，或只想看一件装备时 |
-| `poe_build` | 导入、读取、写入角色快照 | 同步后补生命与抗性 |
+| `poe_item` | 解析粘贴的物品文本，不保存 | 没有会话，或只想看一件装备时 |
+| `poe_build` | 导入、读取、写入角色快照 | 首次导入、换角色，或手动改快照 |
 | `poe_compare` | 按槽位排序并给出结论、风险与处置；工艺分非混沌与混沌两档。可用 `wornText` 与 `items` 直接传文本 | 决定戴哪个、卖哪个 |
 | `poe_stash` | 仓库统计、列表与排序 | 需要按 tab 过滤时 |
 | `poe_tree` | 查询天赋、专精、路径、节点收益，或当前角色天赋 | 任何天赋判断前 |
@@ -121,7 +117,7 @@ poe_build(action="import", character="角色名")
 
 PoB 会填入生命、护盾、四抗、职业与等级。属性与技能石需求不导入，换装后由 `compare_items` 的 warnings 校验。
 
-导入过一次之后，角色升级导致的快照落后由 `poe_sync`、`poe_compare`、`poe_stash` 的 `rank` 自动补上；补导失败（PoB 未连）时这些工具才退回提示，并注明数字按旧快照算。
+导入过一次之后，角色升级导致的快照落后由工具在比较前自动补上；补导失败（PoB 未连）时退回提示，并注明数字按旧快照算。
 
 没有会话时手填：
 
@@ -184,8 +180,8 @@ $env:HTTPS_PROXY="http://127.0.0.1:7890"; pwsh scripts/setup-pob.ps1   # 需要�
 | `bun cli.ts compare <worn> <cand...>` | 单次比较 |
 | `bun cli.ts rank <worn> <cand...>` | 批量排序 |
 | `bun cli.ts stash --league <联盟> --slot <槽位>` | 按槽位统计仓库 |
-| `bun cli.ts stash --league <联盟> --slot <槽位> --rank` | 按槽位排序 |
-| `bun cli.ts price <unique>` | 查询 unique 价格（需要能上架交易） |
+| `bun cli.ts stash --league <联盟> --slot <槽位> --rank` | 按槽位排序（需 `--build`） |
+| `bun cli.ts price <unique>` | 查询 unique 参考价（poe.ninja 经济接口） |
 | `bun cli.ts pob` | 检查 PoB 集成 |
 | `bun cli.ts build` | 查看角色快照 |
 | `bun cli.ts tree --character <名字>` | 拉取角色天赋并翻译节点名 |
@@ -205,6 +201,7 @@ pi-poe/
 ├── cli.ts                      # 本地 CLI，除 vendor 外无依赖
 ├── src/
 │   ├── item.ts                 # 物品文本解析
+│   ├── build-import.ts         # 角色导入解析与快照新鲜度
 │   ├── evaluate.ts             # 硬门槛与数值比较（含 mainSkill）
 │   ├── rank.ts                 # 批量排序
 │   ├── format.ts               # Markdown 输出
@@ -236,7 +233,7 @@ pi-poe/
 
 - 天赋数据首次使用需下载约 7MB，缓存在 `.pi/poe/tree-data.json`。
 - 解析器覆盖腰带、戒指、珠宝与护甲常见词缀，支持英文与中文客户端文本（含高级词缀注解）；不认识的词缀进入 `unrecognised`，不做猜测。
-- 珠宝没有装备基线，`poe_compare(slot="jewel")` 只列出词缀，不产生换装结论。
+- 珠宝没有在戴基线，只列词缀，见 [AGENTS.md](AGENTS.md) 第 4 节 `poe_compare`。
 - 背包未鉴定物品拿不到词缀，换图后重同步，或把物品文本贴过来。
 - 仓库文本没有前缀/后缀标注时，工艺位按「任意空位」估算，需在工作台确认。
 - 仓库中的文件夹子 tab 在旧接口上未必能按索引读取，失败时跳过。

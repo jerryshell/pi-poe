@@ -2,10 +2,9 @@
  * 仓库读取。
  *
  * 使用 `character-window/get-stash-items`，不在 GGG API Reference 内（ToS 7i）。
- * 凭据来自 src/session.ts：环境变量或 .pi/poe/session.json。
- * 关闭方式：POE_DISABLE_STASH=1。
+ * 环境变量（关闭开关与默认联盟）见 AGENTS.md 第 5 节；凭据解析走 src/session.ts。
  *
- * 自动化取舍：默认扫描全部 tab，节流 0.6 秒，按 tab 缓存 15 分钟。
+ * 自动化取舍：默认扫描全部 tab，节流 1 秒，按 tab 缓存 15 分钟，单次最多 120 个 tab。
  */
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";

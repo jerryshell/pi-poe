@@ -1,10 +1,8 @@
 /**
- * PoB（Path of Building）接入状态检查。
+ * PoB 接入状态检查。
  *
- * 本仓库不算 DPS：`+25% 伤害`、深渊珠宝、unique 特效需要真正的伤害引擎。
- * 这里只回答「PoB 集成是否就绪」，以及缺哪一步——不假装能算。
- *
- * 路径布局的唯一来源是 src/layout.json；环境变量 POB_FORK_PATH / POB_CMD 可覆盖。
+ * 伤害计算全交给 headless PoB，这个模块只回答「集成是否就绪」与缺哪一步，
+ * 不自己估算 DPS。路径来自 src/layout.json，环境变量可覆盖。
  */
 
 import { existsSync, readFileSync } from "node:fs";

@@ -17,12 +17,13 @@
     "fmt": "oxfmt src cli.ts tests .pi/extensions scripts",
     "fmt:check": "oxfmt --check src cli.ts tests .pi/extensions scripts",
     "build:cli": "bun build cli.ts --compile --minify --outfile dist/pi-poe",
-    "verify": "bun run lint && bun run typecheck && bun run analyze && bun run analyze:architecture && bun run analyze:dupes && bun test",
+    "verify": "bun run lint && bun run typecheck && bun run analyze && bun run analyze:architecture && bun run analyze:dupes && bun test && node scripts/check-newline.mjs && node scripts/check-paths.mjs",
     "analyze": "fallow dead-code",
     "analyze:dupes": "fallow dupes",
     "analyze:architecture": "fallow architecture",
     "analyze:health": "fallow health --hotspots",
-    "analyze:security": "fallow security"
+    "analyze:security": "fallow security",
+    "check:paths": "node scripts/check-paths.mjs"
   },
   "license": "MIT",
   "devDependencies": {
