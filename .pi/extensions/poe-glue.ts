@@ -637,15 +637,21 @@ ${describeBuild(build)}`,
     name: "poe_stash",
     label: "PoE: 仓库统计",
     description:
-      "按槽位统计仓库：数量、按 tab 分布、iLvl 排行，或与当前装备排序。需要已保存的会话；slot 默认 belt。",
+      "按槽位统计仓库：数量、按 tab 分布、iLvl 排行、与当前装备排序，或不按槽位搜任意物品（含宝石）。需要已保存的会话；slot 默认 belt。",
     promptSnippet: "按槽位统计或排序仓库物品",
     promptGuidelines: [
       'Use poe_stash(action="list", slot=...) when the user asks what is in the stash for a slot.',
       'Use poe_stash(action="rank", slot=...) to rank stash items against the equipped one.',
+      'Use poe_stash(action="search", query=...) to answer "do I own X" across every tab, including gems.',
     ],
     parameters: Type.Object({
-      action: StringEnum(["status", "count", "list", "rank"] as const),
+      action: StringEnum(["status", "count", "list", "rank", "search"] as const),
       slot: Type.Optional(StringEnum(SLOT_DEFS.map((def) => def.key))),
+      query: Type.Optional(
+        Type.String({
+          description: "action=search 的关键词，匹配名称/基底/孔内宝石（不区分大小写）",
+        }),
+      ),
       league: Type.Optional(Type.String({ description: "联盟名；默认 POE_LEAGUE" })),
       tab: Type.Optional(Type.String({ description: "tab 名正则，例如 腰带|dump" })),
       all: Type.Optional(Type.Boolean({ description: "已废弃，保留兼容" })),
@@ -687,6 +693,65 @@ ${describeBuild(build)}`,
       const slot = (params.slot ?? "belt") as Slot;
       const def = slotDef(slot);
       const tabPattern = params.tab ? new RegExp(params.tab, "i") : undefined;
+
+      if (params.action === "search") {
+        if (!params.query) {
+          return {
+            content: [{ type: "text", text: "action=search 需要 query。" }],
+            details: { ok: false },
+            isError: true,
+          };
+        }
+        const needle = params.query.toLowerCase();
+        let found: Awaited<ReturnType<typeof findItems>>;
+        try {
+          const creds = await resolveCreds(ctx.cwd);
+          found = await findItems(league, {
+            creds,
+            anySlot: true,
+            tabPattern: params.tab ? new RegExp(params.tab, "i") : undefined,
+            onProgress: (done, total, tab) =>
+              onUpdate?.({
+                content: [{ type: "text", text: `扫描 ${done}/${total} ${tab}` }],
+                details: {},
+              }),
+          });
+        } catch (error) {
+          return {
+            content: [{ type: "text", text: `仓库读取失败：${(error as Error).message}` }],
+            details: { ok: false },
+            isError: true,
+          };
+        }
+        const hit = found.items.filter((item) =>
+          [item.name, item.typeLine, item.baseType, ...(item.gems ?? [])]
+            .filter(Boolean)
+            .some((field) => String(field).toLowerCase().includes(needle)),
+        );
+        const lines = [
+          `## 仓库搜索「${params.query}」：${hit.length} 条（扫了 ${found.tabs} 个 tab，${league}）`,
+        ];
+        if (hit.length === 0) {
+          lines.push("", "没有命中。宝石要插在装备上才进仓库，单独放 tab 的也会算。");
+        }
+        for (const item of hit.slice(0, 25)) {
+          const label = item.name && item.name !== item.baseType ? `${item.name} · ` : "";
+          const gems = item.gems?.filter(Boolean).join(" + ");
+          const sockets = item.sockets
+            ? ` · ${item.sockets} 孔${item.links && item.links > 1 ? ` ${item.links} 连` : ""}`
+            : "";
+          const level = item.frameType === 4 ? ` · ${item.gemLevel ?? "?"} 级` : "";
+          const meta = level || ` · iLvl ${item.ilvl ?? "?"}`;
+          lines.push(
+            `- [${item.tab}] ${label}${item.typeLine || item.baseType}${meta}${sockets}${gems ? ` · ${gems}` : ""}`,
+          );
+        }
+        if (hit.length > 25) lines.push("", `（只列前 25 条，共 ${hit.length} 条）`);
+        return {
+          content: [{ type: "text", text: lines.join("\n") }],
+          details: { ok: true, league, total: hit.length },
+        };
+      }
 
       let found: Awaited<ReturnType<typeof findItems>>;
       try {

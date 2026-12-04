@@ -111,7 +111,7 @@
 - `poe_item`：解析用户粘贴的物品文本，只返回摘要，不落盘。不读剪贴板。
 - `poe_compare`：按 `slot` 比较（默认 `belt`），候选超过 2 件时自动排序；珠宝无基线，只列词缀。`craft` 取 `none`、`free`（默认）、`all`，默认只计入非混沌工艺。没有会话或要临时比较时，用 `wornText` 传基准、`items` 传候选文本，两者都可与同步缓存并存。该工具校验抗性、属性、等级与职业门槛：属性门槛取装备自身 `requirements` 与 `build.requirements`（技能石）的较大者，角色属性未知时只告警不判；稀有物品的需求等级由词缀抬高，以仓库接口返回的 `requirements` 为准；文本里没有 `Requirements` 时只给「需求等级未提供」告警，不默认能穿。PoB 源码里稀有件需求等级的算法是 `max(基底等级, floor(词缀 ilvl × 0.8))`，且它自己也标注导入文本里的 `Level` 不一定可信。
 - `poe_build`：角色快照的导入、读取、写入与模板。导入由 headless PoB 完成，只填生命、护盾、四抗、职业与等级。
-- `poe_stash`：仓库统计与排序，有会话即可用。
+- `poe_stash`：仓库统计与排序，有会话即可用；`action="search"` 不按槽位过滤，宝石、通货这类没有装备槽的东西也能按名字搜到（`gemLevel` 一并带出）。
 - `poe_tree`：查询官方天赋树。`search`/`node`/`mastery` 查数据，`mine` 看角色，`path` 算路径，`power`/`plan` 走 PoB 计算。任何天赋结论都必须先查它。
 
 MCP 只暴露 5 个 `direct` 工具：

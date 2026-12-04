@@ -77,6 +77,8 @@ export interface StashItem {
   quality?: number;
   /** 每个孔里的宝石，按孔位顺序；空孔留空字符串。 */
   gems?: string[];
+  /** 宝石自身的等级：查「仓库里有没有这颗、几级」时看它。 */
+  gemLevel?: number;
 }
 
 interface RawTab {
@@ -254,6 +256,8 @@ interface CollectOptions {
   creds: StashCreds;
   /** 只收某个槽位；省略则收全部可识别槽位。 */
   slot?: Slot;
+  /** 不按槽位过滤：宝石、通货、地图这类没有装备槽的东西也能搜到。 */
+  anySlot?: boolean;
   /** 只扫名字匹配的 tab。 */
   tabPattern?: RegExp;
   /** 跳过缓存强制刷新。 */
@@ -308,6 +312,7 @@ export function toStashItem(raw: RawItem, tab: string): StashItem {
     },
     quality: propertyOf(raw, "Quality"),
     gems: gemLayout(raw),
+    gemLevel: raw.frameType === 4 ? propertyOf(raw, "Level") : undefined,
     reqLevel: requirementOf(raw, "Level"),
     reqAttrs: {
       str: requirementOf(raw, "Str"),
@@ -340,6 +345,10 @@ export async function findItems(
       const list = await collectTab(league, tab, options);
       for (const item of list) {
         const def = slotOf(item);
+        if (options.anySlot) {
+          items.push({ ...item, slot: def?.key ?? null });
+          continue;
+        }
         if (!def) continue;
         if (options.slot && def.key !== options.slot) continue;
         items.push({ ...item, slot: def.key });
