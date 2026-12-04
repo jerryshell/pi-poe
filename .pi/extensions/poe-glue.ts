@@ -7,12 +7,19 @@
  *  3. 仓库读取依赖一次保存的会话，之后全自动。
  */
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { readFile } from "node:fs/promises";
 
 import { parseItem, summarize, looksLikeItem, type ParsedItem } from "../../src/item.ts";
+import {
+  freshBuild,
+  importCharacterBuild,
+  pobDownHint,
+  pobText,
+  type PobCall,
+} from "../../src/build-import.ts";
 import { describeBuild, disposalFor, type BuildContext } from "../../src/evaluate.ts";
 import {
   renderMultiWornReport,
@@ -110,6 +117,24 @@ function wornLayout(state: SyncState): string[] {
   return lines.length > 0 ? ["", "装配：", ...lines] : [];
 }
 
+// === 角色导入 ===
+
+type ImportCtx = Pick<ExtensionContext, "cwd" | "ui" | "executeTool">;
+
+/** 把 ctx.executeTool 收成 PobCall：src 侧只认「工具名 + 参数」。 */
+function pobCallFor(ctx: ImportCtx): PobCall {
+  return (tool, args) => ctx.executeTool(`mcp__poe_pob__${tool}`, args);
+}
+
+/** 快照等级落后时补导一次，状态栏跟着刷新。 */
+function freshBuildFor(ctx: ImportCtx, state: SyncState | null) {
+  return freshBuild(pobCallFor(ctx), {
+    cwd: ctx.cwd,
+    state,
+    onSaved: () => refreshStatus(ctx),
+  });
+}
+
 export default function (pi: ExtensionAPI) {
   // === 生命周期 ===
 
@@ -199,29 +224,53 @@ export default function (pi: ExtensionAPI) {
       craft: Type.Optional(StringEnum(["none", "free", "all"] as const)),
       league: Type.Optional(Type.String({ description: "联盟名；默认取 build.json 里的 league" })),
     }),
-    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-      const buildFile = params.build ? params.build : buildPath(ctx.cwd);
+    async execute(_toolCallId, params, _signal, onUpdate, ctx) {
+      const synced = await loadSync(ctx.cwd);
+      // 指定了快照文件就只读它；默认快照过期时会顺手补导
       let build: BuildContext;
-      try {
-        build = JSON.parse(await readFile(buildFile, "utf8")) as BuildContext;
-      } catch {
-        return {
-          content: [
-            {
-              type: "text",
-              text: [
-                `读不到角色快照：${buildFile}`,
-                '先 poe_build(action="import") 或 poe_build(action="set")。',
-                "没有快照就无法判断是否破抗 / 掉属性。",
-              ].join("\n"),
-            },
-          ],
-          details: { ok: false },
-          isError: true,
-        };
+      let buildNote: string | undefined;
+      if (params.build) {
+        try {
+          build = JSON.parse(await readFile(params.build, "utf8")) as BuildContext;
+        } catch {
+          return {
+            content: [
+              {
+                type: "text",
+                text: [
+                  `读不到角色快照：${params.build}`,
+                  '先 poe_build(action="import") 或 poe_build(action="set")。',
+                  "没有快照就无法判断是否破抗 / 掉属性。",
+                ].join("\n"),
+              },
+            ],
+            details: { ok: false },
+            isError: true,
+          };
+        }
+      } else {
+        onUpdate?.({ content: [{ type: "text", text: "检查角色快照…" }], details: {} });
+        const fresh = await freshBuildFor(ctx, synced);
+        if (!fresh.build) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: [
+                  `读不到角色快照：${buildPath(ctx.cwd)}`,
+                  '先 poe_build(action="import") 或 poe_build(action="set")。',
+                  "没有快照就无法判断是否破抗 / 掉属性。",
+                ].join("\n"),
+              },
+            ],
+            details: { ok: false },
+            isError: true,
+          };
+        }
+        build = fresh.build;
+        buildNote = fresh.note;
       }
 
-      const synced = await loadSync(ctx.cwd);
       const slot = (params.slot ?? "belt") as Slot;
       const def = slotDef(slot);
       const wornTexts: string[] = params.wornText
@@ -249,7 +298,11 @@ export default function (pi: ExtensionAPI) {
 
       // 珠宝等没有装备基线的槽位：列出词缀，不给换装结论
       if (wornTexts.length === 0) {
-        const lines = [`## ${def.label}候选（无装备基线）`, ""];
+        const lines = [
+          ...(buildNote ? [buildNote, ""] : []),
+          `## ${def.label}候选（无装备基线）`,
+          "",
+        ];
         for (const item of candidates.slice(0, 30)) {
           const mods = item.mods.map((mod) => mod.text).join("；");
           lines.push(
@@ -317,7 +370,7 @@ export default function (pi: ExtensionAPI) {
         content: [
           {
             type: "text",
-            text: `结论：${headline}\n\n${summaryLine}${body}`,
+            text: `${buildNote ? `${buildNote}\n\n` : ""}结论：${headline}\n\n${summaryLine}${body}`,
           },
         ],
         details: {
@@ -413,17 +466,14 @@ ${JSON.stringify(build, null, 2)}`,
           };
         }
         const realm = params.realm ?? "pc";
-        const callPob = async (tool: string, args: Record<string, unknown>) => {
-          const { text, failed } = readToolOutcome(
-            await ctx.executeTool(`mcp__poe_pob__${tool}`, args),
-          );
-          if (failed) throw new Error(`${tool}: ${(text || "无输出").replace(/^Error:\s*/, "")}`);
-          return text;
-        };
+        const call = pobCallFor(ctx);
 
         try {
           if (!params.character) {
-            const list = await callPob("lua_list_characters", { account_name: account, realm });
+            const list = await pobText(call, "lua_list_characters", {
+              account_name: account,
+              realm,
+            });
             const empty = list.trim().length === 0;
             return {
               content: [
@@ -442,122 +492,13 @@ ${list}
             };
           }
 
-          const report = await callPob("lua_import_character", {
-            account_name: account,
-            character_name: params.character,
+          const { build, mainGroup } = await importCharacterBuild(call, {
+            cwd: ctx.cwd,
+            account,
+            character: params.character,
             realm,
+            onSaved: () => refreshStatus(ctx),
           });
-          const info = await callPob("lua_get_build_info", {});
-          let statsText = await callPob("lua_get_stats", { category: "all" });
-          for (let attempt = 0; attempt < 3 && !/^Life:/m.test(statsText); attempt += 1) {
-            await new Promise((resolve) => setTimeout(resolve, 1200));
-            statsText = await callPob("lua_get_stats", { category: "all" });
-          }
-          // PoB 的角色导入不保证把主连设成「主组」：实测出现过主组落在盾牌的
-          // Flame Dash + Holy Flame Totem 上，于是导入报的主技能和后续 DPS 全跟着错。
-          // 逐个组设为组长各算一次，取伤害最高的一组固定为主组。
-          let mainSkill: string | undefined;
-          let mainGroup: number | undefined;
-          try {
-            const setup = await callPob("get_skill_setup", { main_only: false });
-            const chunks = setup.split(/\*\*Group (\d+)[^\n]*\*\*/).slice(1);
-            const groups: { index: number; skill?: string }[] = [];
-            for (let i = 0; i < chunks.length; i += 2) {
-              groups.push({
-                index: Number(chunks[i]),
-                skill: chunks[i + 1]
-                  ?.match(/Active Skills:\s*(.+)/)?.[1]
-                  ?.split(",")[0]
-                  ?.trim(),
-              });
-            }
-            let best = -1;
-            for (const group of groups) {
-              if (!group.skill) continue;
-              try {
-                await callPob("set_main_skill", { group_index: group.index });
-                const text = await callPob("lua_get_stats", { category: "offense" });
-                const num = (key: string) => {
-                  const n = Number(text.match(new RegExp(`^${key}: (.+)$`, "m"))?.[1]);
-                  return Number.isFinite(n) ? n : 0;
-                };
-                const score = Math.max(num("TotalDPS"), num("MinionCombinedDPS"));
-                if (score > best) {
-                  best = score;
-                  mainSkill = group.skill;
-                  mainGroup = group.index;
-                }
-              } catch {
-                /* 单组算不出来就跳过 */
-              }
-            }
-            if (mainGroup != null) await callPob("set_main_skill", { group_index: mainGroup });
-          } catch {
-            /* 主技能拿不到不影响导入 */
-          }
-
-          // 同一组数字有两种呈现：stats 的 `Life: 2853` 与导入报告的 `| Life | 2,853 |`。
-          // stats 拿不到时才用报告补位，避免读到报告里「导入前」那一列。
-          const stats = new Map<string, number>();
-          const remember = (key: string, value: string) => {
-            const n = Number(value.replace(/[,\s]/g, ""));
-            if (Number.isFinite(n) && !stats.has(key)) stats.set(key, n);
-          };
-          for (const source of [statsText, report]) {
-            for (const line of source.split("\n")) {
-              const plain = line.match(/^\s*([A-Za-z0-9_]+):\s*(-?[\d,.]+)\s*$/);
-              if (plain) remember(plain[1], plain[2]);
-              const row = line.match(/^\s*\|\s*([A-Za-z0-9_]+)\s*\|\s*(-?[\d,.]+)/);
-              if (row) remember(row[1], row[2]);
-            }
-          }
-          const life = stats.get("Life");
-          if (life == null) {
-            const snippet = statsText.slice(0, 160).replace(/\s+/g, " ");
-            throw new Error(`PoB 没有返回 Life，导入未完成。stats 输出：${snippet || "（空）"}`);
-          }
-
-          // 属性门槛要有真实数值：PoB 的 stats 里没有，得走 breakdown 的 Current output value
-          const attributes: Partial<Record<"str" | "dex" | "int", number>> = {};
-          for (const [key, stat] of [
-            ["str", "Str"],
-            ["dex", "Dex"],
-            ["int", "Int"],
-          ] as const) {
-            try {
-              const text = await callPob("get_stat_breakdown", { stat });
-              const value = Number(text.match(/Current output value:\s*(-?[\d.]+)/)?.[1]);
-              if (Number.isFinite(value)) attributes[key] = value;
-            } catch {
-              /* 单属性拿不到就留空，判定时会提示属性未知 */
-            }
-          }
-
-          const field = (key: string) =>
-            info.match(new RegExp(`^${key}:\\s*(.+)$`, "m"))?.[1]?.trim();
-          const previous = await loadBuildFile(ctx.cwd);
-          const build: BuildContext = {
-            ...previous,
-            name: params.character,
-            attributes: Object.keys(attributes).length > 0 ? attributes : previous?.attributes,
-            requirements: previous?.requirements,
-            class: field("Class") ?? previous?.class,
-            level: Number(field("Level")) || previous?.level,
-            mainSkill,
-            lifeRegen: stats.get("LifeRegen"),
-            life,
-            energyShield: stats.get("EnergyShield") ?? 0,
-            resist: {
-              fire: stats.get("FireResist") ?? 0,
-              cold: stats.get("ColdResist") ?? 0,
-              lightning: stats.get("LightningResist") ?? 0,
-              chaos: stats.get("ChaosResist") ?? 0,
-            },
-            notes:
-              "由 PoB 角色导入生成。技能石属性需求仍需手工写进 requirements，未量化词缀交给 compare_items。",
-          };
-          await saveBuildFile(ctx.cwd, build);
-          await refreshStatus(ctx);
 
           return {
             content: [
@@ -576,9 +517,7 @@ ${list}
           };
         } catch (error) {
           const message = (error as Error).message;
-          const hint = /unknown tool|not found/i.test(message)
-            ? "（PoB MCP 未连接：先 bun cli.ts pob，再在项目内重启 pi）"
-            : "";
+          const hint = pobDownHint(message);
           return {
             content: [{ type: "text", text: `导入失败：${message}${hint}` }],
             details: { ok: false },
@@ -779,7 +718,8 @@ ${describeBuild(build)}`,
       for (const item of items) byTab.set(item.tab, (byTab.get(item.tab) ?? 0) + 1);
 
       if (params.action === "rank") {
-        const build = await loadBuildFile(ctx.cwd);
+        const synced = await loadSync(ctx.cwd);
+        const { build, note } = await freshBuildFor(ctx, synced);
         if (!build) {
           return {
             content: [{ type: "text", text: '排序需要角色快照：先 poe_build(action="import")。' }],
@@ -787,7 +727,6 @@ ${describeBuild(build)}`,
             isError: true,
           };
         }
-        const synced = await loadSync(ctx.cwd);
         const wornTexts = synced?.worn?.[slot] ?? [];
         if (wornTexts.length === 0) {
           return {
@@ -810,7 +749,7 @@ ${describeBuild(build)}`,
           content: [
             {
               type: "text",
-              text: `仓库 ${def.label} ${items.length} 条（${league}），基准：${wornTexts.length} 件在戴装备\n\n${renderRankTable(results, 12)}`,
+              text: `${note ? `${note}\n\n` : ""}仓库 ${def.label} ${items.length} 条（${league}），基准：${wornTexts.length} 件在戴装备\n\n${renderRankTable(results, 12)}`,
             },
           ],
           details: { ok: true, league, slot, total: items.length },
@@ -1090,14 +1029,10 @@ ${describeBuild(build)}`,
           ...wornLayout(state),
         ];
 
-        const build = await loadBuildFile(ctx.cwd);
-        // 快照比角色旧是常见状态：用旧快照做比较会算错抗性与生命
-        if (build?.level != null && build.level !== state.level) {
-          lines.push(
-            "",
-            `⚠️ 角色快照停在 ${build.level} 级，角色已 ${state.level} 级 —— 先 poe_build(action="import") 再比较。`,
-          );
-        }
+        // 快照比角色旧时直接补导：留着旧快照比较，算出来的抗性与生命都是错的
+        onUpdate?.({ content: [{ type: "text", text: "检查角色快照…" }], details: {} });
+        const { build, note } = await freshBuildFor(ctx, state);
+        if (note) lines.push("", note);
         const slot = rows.find((row) => row.candidates > 0 && row.worn > 0)?.slot;
         if (build && slot) {
           const { results } = compareSlot(state, slot, build);
@@ -1108,7 +1043,7 @@ ${describeBuild(build)}`,
 
         return {
           content: [{ type: "text", text: lines.join("\n") }],
-          details: { ok: true, state },
+          details: { ok: true, state, build },
         };
       } catch (error) {
         return {

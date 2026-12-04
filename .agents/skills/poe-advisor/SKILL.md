@@ -15,7 +15,7 @@ description: Path of Exile 国际服的成长建议：升级路线、宝石、�
 2. `poe_auth(action="status")`：有会话吗。
 3. 没有会话时，只用一句话索要 32 位 `POESESSID`，说明这是一次性的。不要列方案菜单。
 4. 有会话但今天未同步：`poe_sync()`，取角色、当前装备、仓库各槽位与背包成品。白板底子只计数；未鉴定物品 API 不给词缀，提示换图后重同步，或让用户把物品文本贴过来。
-5. 没有角色快照：`poe_build(action="import")`，由 PoB 填生命与四抗。
+5. 没有角色快照：`poe_build(action="import")`，由 PoB 填生命与四抗。已有快照但等级落后时不用手动补，工具会自己重导（见 `AGENTS.md` 4）；补导失败才提示手动 import。
 6. 需要看天赋时：`bun cli.ts tree --character <名字>` 拉取角色树。
 
 同步完成后，`poe_compare` 可以不带参数。快照中的 `resist` 由 PoB 计算，已包含当前装备。

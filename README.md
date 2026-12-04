@@ -87,9 +87,11 @@ bun cli.ts auth <32 位 POESESSID> [--account 账号名]
 
 ```text
 poe_sync()
-poe_build(action="import")
+poe_build(action="import", character="角色名")   # 首次、或换了角色
 poe_compare()
 ```
+
+快照等级落后时不必手动补：`poe_sync`、`poe_compare`、`poe_stash` 的 `rank` 会先补导一次再比较。
 
 ## 对话工具
 
@@ -118,6 +120,8 @@ poe_build(action="import", character="角色名")
 ```
 
 PoB 会填入生命、护盾、四抗、职业与等级。属性与技能石需求不导入，换装后由 `compare_items` 的 warnings 校验。
+
+导入过一次之后，角色升级导致的快照落后由 `poe_sync`、`poe_compare`、`poe_stash` 的 `rank` 自动补上；补导失败（PoB 未连）时这些工具才退回提示，并注明数字按旧快照算。
 
 没有会话时手填：
 
