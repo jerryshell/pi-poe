@@ -329,3 +329,57 @@ describe("会话输入归一", () => {
     expect(normalizeSessid("POESESSID=short")).toBeNull();
   });
 });
+
+const chestWith = (extra: string[]) =>
+  parseItem(
+    [
+      "Item Class: Body Armours",
+      "Rarity: Rare",
+      "Test Chest",
+      "Padded Jacket",
+      "--------",
+      "Item Level: 66",
+      "--------",
+      "+121 to maximum Life",
+      "+20% to Cold Resistance",
+      ...extra,
+    ].join("\n"),
+  );
+
+describe("等级未知与职业限制", () => {
+  test("没有 Requirements 时给出等级未知告警，而不是默认能穿", () => {
+    const [result] = compareAll(worn, [chestWith([])], { ...build, level: 26 });
+    expect(result.warnings.join()).toContain("需求等级未提供");
+  });
+
+  test("物品等级低于角色等级时不刷这条告警", () => {
+    const [result] = compareAll(worn, [chestWith([])], { ...build, level: 90 });
+    expect(result.warnings.join()).not.toContain("需求等级未提供");
+  });
+
+  test("职业限制不匹配直接拦", () => {
+    const [result] = compareAll(worn, [chestWith(["Requires Class Marauder"])], {
+      ...build,
+      level: 90,
+      class: "Witch",
+    });
+    expect(result.verdict).toBe("不换");
+    expect(result.gates.join()).toContain("职业限制");
+  });
+
+  test("LevelReq 行也能读，PoB 导出格式兼容", () => {
+    const item = parseItem(
+      [
+        "Item Class: Body Armours",
+        "Rarity: Rare",
+        "Test Chest",
+        "Padded Jacket",
+        "--------",
+        "LevelReq: 49",
+        "--------",
+        "+121 to maximum Life",
+      ].join("\n"),
+    );
+    expect(item.requirements.level).toBe(49);
+  });
+});

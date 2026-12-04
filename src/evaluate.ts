@@ -144,9 +144,18 @@ export function compareCandidate(
   const needLevel = candidate.requirements?.level;
   if (build.level != null && needLevel != null && needLevel > build.level) {
     gates.push(`需求等级 ${needLevel} > 当前 ${build.level}`);
+  } else if (build.level != null && needLevel == null && (candidate.itemLevel ?? 0) > build.level) {
+    // 贴过来的交易文本常常没有 Requirements 行，这时只能给上限，不能默认能穿
+    warnings.push(`需求等级未提供（物品等级 ${candidate.itemLevel}），装备前按 ALT 确认`);
   }
 
-  // 4) 生命池：软告警，不直接拦
+  // 4) 职业限制
+  const restricted = candidate.classRestriction;
+  if (restricted && build.class && !restricted.toLowerCase().includes(build.class.toLowerCase())) {
+    gates.push(`职业限制 ${restricted}（当前 ${build.class}）`);
+  }
+
+  // 5) 生命池：软告警，不直接拦
   const poolDelta = dLife + dEs;
   if (poolDelta <= -250) {
     warnings.push(`有效生命池 ${signed(poolDelta)}，换上去会明显变脆`);
@@ -165,7 +174,7 @@ export function compareCandidate(
   let resSum = 0;
   for (const key of RES_KEYS) resSum += res[key];
 
-  // 5) 特殊词缀：数值轴之外的东西，必须交给 PoB / 人工
+  // 6) 特殊词缀：数值轴之外的东西，必须交给 PoB / 人工
   const special = candidate.unrecognised.filter(
     (line) => !/^(Corrupted|Mirrored|Synthesised Item)$/i.test(line),
   );

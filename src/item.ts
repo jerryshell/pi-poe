@@ -119,6 +119,8 @@ export interface ParsedItem {
   links?: number;
   /** 每孔里的宝石，按孔序；空孔是空字符串。 */
   socketed?: string[];
+  /** 职业限制（例如 `Requires Class Witch`）：换装时的硬门槛。 */
+  classRestriction?: string;
   requirements: { level?: number; str?: number; dex?: number; int?: number };
   mods: { text: string; kind: ModKind }[];
   stats: StatBlock;
@@ -517,6 +519,14 @@ export function parseItem(raw: string): ParsedItem {
   for (const line of blocks.flat()) {
     const text = line.trim();
     if (/^(Sockets|插槽)\s*[:：]/i.test(text)) applySockets(item, text);
+    const restricted =
+      text.match(/^Requires Class\s+(.+)$/i) ?? text.match(/^需要职业\s*[:：]?\s*(.+)$/);
+    if (restricted) item.classRestriction = restricted[1].trim();
+    // PoB 自带导出格式用 `LevelReq:` 记需求等级
+    if (/^LevelReq\s*[:：]/i.test(text)) {
+      const value = firstNumber(text);
+      if (value != null) item.requirements.level = value;
+    }
     const gem = text.match(/^Socket\s*(\d+)\s*[:：]\s*(.+)$/i);
     if (gem) {
       const index = Number(gem[1]) - 1;
