@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { renderMultiWornReport, renderTable } from "../src/format.ts";
+import {
+  renderMultiWornReport,
+  renderRankSummary,
+  renderRankTable,
+  renderTable,
+} from "../src/format.ts";
 import { compareAll, type BuildContext } from "../src/evaluate.ts";
 import { parseItem } from "../src/item.ts";
 import { SLOT_DEFS } from "../src/slots.ts";
@@ -21,6 +26,12 @@ const candidates = [
 const results = compareAll(worn, candidates, build);
 
 describe("表格渲染", () => {
+  test("批量表自带摘要，调用方不要再拼一次", () => {
+    const table = renderRankTable(results, 5);
+    expect(table.startsWith(renderRankSummary(results))).toBe(true);
+    expect(table.split(renderRankSummary(results)).length).toBe(2);
+  });
+
   test("每行单独成行，不会被逗号拼起来", () => {
     const lines = renderTable(results);
     expect(lines.length).toBe(results.length + 2);
@@ -381,5 +392,61 @@ describe("等级未知与职业限制", () => {
       ].join("\n"),
     );
     expect(item.requirements.level).toBe(49);
+  });
+});
+
+describe("装备属性门槛与截断粘贴", () => {
+  const chest = (requirement: string[]) =>
+    parseItem(
+      [
+        "Item Class: Body Armours",
+        "Rarity: Rare",
+        "Gale Keep",
+        "Chainmail Doublet",
+        "--------",
+        "Item Level: 26",
+        "Sockets: 4 (4-link)",
+        "--------",
+        "Requirements:",
+        "Level: 21",
+        ...requirement,
+        "--------",
+        "+20% to Cold Resistance",
+      ].join("\n"),
+    );
+
+  test("装备属性需求超过角色属性就拦", () => {
+    const [result] = compareAll(worn, [chest(["Str: 200", "Int: 30"])], {
+      ...build,
+      level: 90,
+    });
+    expect(result.verdict).toBe("不换");
+    expect(result.gates.join()).toContain("力量");
+  });
+
+  test("装备属性需求满足就放行", () => {
+    const [result] = compareAll(worn, [chest(["Str: 34", "Int: 34"])], {
+      ...build,
+      level: 90,
+    });
+    expect(result.gates.join()).not.toContain("力量");
+    expect(result.gates.join()).not.toContain("智力");
+  });
+
+  test("属性未知时只告警，不假装能判", () => {
+    const [result] = compareAll(worn, [chest(["Str: 34"])], {
+      ...build,
+      level: 90,
+      attributes: undefined,
+    });
+    expect(result.warnings.join()).toContain("角色属性未知");
+  });
+
+  test("截断的粘贴会明确说是白板", () => {
+    const truncated = parseItem(
+      ["Item Class: Body Armours", "Rarity: Rare", "Gale Keep", "Chainmail Doublet"].join("\n"),
+    );
+    const [result] = compareAll(worn, [truncated], { ...build, level: 90 });
+    expect(result.warnings.join()).toContain("截断的粘贴");
   });
 });

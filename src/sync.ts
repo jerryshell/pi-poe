@@ -25,7 +25,7 @@ export interface SyncState {
   bag?: Partial<Record<Slot, string[]>>;
   stashTabs?: number;
   /** 背包成品数量（已并入候选）。 */
-  bagItems?: number;
+  bagItemCount?: number;
   /** 背包白板底子数量（不参与数值比较）。 */
   bagBases?: number;
   /** 背包未鉴定：API 不给词缀，需重同步或手动贴文本。 */
@@ -103,7 +103,7 @@ export async function syncAll(options: SyncOptions = {}): Promise<SyncState> {
   const candidates: Partial<Record<Slot, string[]>> = {};
   const bag: Partial<Record<Slot, string[]>> = {};
   let stashTabs: number | undefined;
-  let bagItems = 0;
+  let bagItemCount = 0;
   let bagBases = 0;
   let bagUnidentified = 0;
 
@@ -124,7 +124,7 @@ export async function syncAll(options: SyncOptions = {}): Promise<SyncState> {
       bagBases += 1;
       continue;
     }
-    bagItems += 1;
+    bagItemCount += 1;
     const text = stashItemToText(toStashItem(raw, "背包"), def.itemClass);
     (bag[def.key] ??= []).push(text);
     (candidates[def.key] ??= []).push(text);
@@ -160,7 +160,7 @@ export async function syncAll(options: SyncOptions = {}): Promise<SyncState> {
     candidates,
     bag,
     stashTabs,
-    bagItems,
+    bagItemCount,
     bagBases,
     gold: state.gold,
     bagUnidentified,

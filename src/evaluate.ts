@@ -113,6 +113,11 @@ export function compareCandidate(
   const warnings: string[] = [];
   const gains: string[] = [];
 
+  // 0) 空文本/截断粘贴：没有任何词缀时不能让数值看起来像结论
+  if (candidate.mods.length === 0 && candidate.requirements.level == null) {
+    warnings.push("候选没有任何词缀，可能是截断的粘贴；以下数值只按白板算");
+  }
+
   // 1) 抗性门槛：换装后是否仍然达标
   for (const key of RES_KEYS) {
     const before = build.resist?.[key] ?? 0;
@@ -130,11 +135,18 @@ export function compareCandidate(
     }
   }
 
-  // 2) 属性门槛：技能石需求
+  // 2) 属性门槛：装备自身需求与技能石需求取较大者
   for (const attr of ATTACK_ATTRS) {
-    const need = build.requirements?.[attr];
-    if (need == null) continue;
-    const after = (build.attributes?.[attr] ?? 0) + delta.attrs[attr] + delta.allAttrs;
+    const need = Math.max(build.requirements?.[attr] ?? 0, candidate.requirements?.[attr] ?? 0);
+    if (need <= 0) continue;
+    const base = build.attributes?.[attr];
+    if (base == null) {
+      warnings.push(
+        `${ATTR_CN[attr]}需求 ${need}：角色属性未知，无法判断（poe_build import 会带上）`,
+      );
+      continue;
+    }
+    const after = base + delta.attrs[attr] + delta.allAttrs;
     if (after < need) {
       gates.push(`${ATTR_CN[attr]} ${round(after)} < 需求 ${need}（缺 ${round(need - after)}）`);
     }

@@ -273,7 +273,7 @@ async function main() {
         `已同步：${state.character}（${state.klass} ${state.level} 级，${state.league}）`,
       );
       console.log(
-        `扫描 ${state.stashTabs ?? 0} 个 tab · 背包 ${state.bagItems ?? 0} 件成品、${state.bagBases ?? 0} 件底子、${state.bagUnidentified ?? 0} 件未鉴定`,
+        `扫描 ${state.stashTabs ?? 0} 个 tab · 背包 ${state.bagItemCount ?? 0} 件成品、${state.bagBases ?? 0} 件底子、${state.bagUnidentified ?? 0} 件未鉴定`,
       );
       for (const row of countBySlot(state)) {
         console.log(

@@ -517,14 +517,30 @@ ${list}
             throw new Error(`PoB 没有返回 Life，导入未完成。stats 输出：${snippet || "（空）"}`);
           }
 
+          // 属性门槛要有真实数值：PoB 的 stats 里没有，得走 breakdown 的 Current output value
+          const attributes: Partial<Record<"str" | "dex" | "int", number>> = {};
+          for (const [key, stat] of [
+            ["str", "Str"],
+            ["dex", "Dex"],
+            ["int", "Int"],
+          ] as const) {
+            try {
+              const text = await callPob("get_stat_breakdown", { stat });
+              const value = Number(text.match(/Current output value:\s*(-?[\d.]+)/)?.[1]);
+              if (Number.isFinite(value)) attributes[key] = value;
+            } catch {
+              /* 单属性拿不到就留空，判定时会提示属性未知 */
+            }
+          }
+
           const field = (key: string) =>
             info.match(new RegExp(`^${key}:\\s*(.+)$`, "m"))?.[1]?.trim();
           const previous = await loadBuildFile(ctx.cwd);
           const build: BuildContext = {
             ...previous,
             name: params.character,
-            attributes: undefined,
-            requirements: undefined,
+            attributes: Object.keys(attributes).length > 0 ? attributes : previous?.attributes,
+            requirements: previous?.requirements,
             class: field("Class") ?? previous?.class,
             level: Number(field("Level")) || previous?.level,
             mainSkill,
@@ -538,7 +554,7 @@ ${list}
               chaos: stats.get("ChaosResist") ?? 0,
             },
             notes:
-              "由 PoB 角色导入生成。属性与技能石需求未导入，换装时用 compare_items 检查 warnings。",
+              "由 PoB 角色导入生成。技能石属性需求仍需手工写进 requirements，未量化词缀交给 compare_items。",
           };
           await saveBuildFile(ctx.cwd, build);
           await refreshStatus(ctx);
@@ -550,7 +566,8 @@ ${list}
                 text: [
                   `已导入：${build.name}（${build.class ?? "?"} ${build.level ?? "?"}${build.mainSkill ? ` · ${build.mainSkill}` : ""}${mainGroup != null ? `（主组 ${mainGroup}）` : ""}）`,
                   `生命 ${build.life} · 护盾 ${build.energyShield ?? 0} · 火 ${build.resist.fire} / 冰 ${build.resist.cold} / 电 ${build.resist.lightning} / 混 ${build.resist.chaos}`,
-                  "未导入：属性与技能石需求。换装后用 compare_items 看 warnings。",
+                  `属性：力量 ${build.attributes?.str ?? "?"} / 敏捷 ${build.attributes?.dex ?? "?"} / 智力 ${build.attributes?.int ?? "?"}（装备需求按这个判）`,
+                  "技能石属性需求仍需手工写进 requirements；未量化词缀交给 compare_items。",
                   `已保存到 ${buildPath(ctx.cwd)}`,
                 ].join("\n"),
               },
@@ -996,7 +1013,7 @@ ${describeBuild(build)}`,
           });
         const lines = [
           `已同步：${state.character}（${state.klass} ${state.level} 级，${state.league}）`,
-          `扫描 ${state.stashTabs ?? 0} 个 tab · 付费仓库页：${state.premiumTabs ? "有" : "无"} · 背包：${state.bagItems ?? 0} 件成品、${state.bagBases ?? 0} 件底子、${state.bagUnidentified ?? 0} 件未鉴定`,
+          `扫描 ${state.stashTabs ?? 0} 个 tab · 付费仓库页：${state.premiumTabs ? "有" : "无"} · 背包：${state.bagItemCount ?? 0} 件成品、${state.bagBases ?? 0} 件底子、${state.bagUnidentified ?? 0} 件未鉴定`,
           ...(bagNames.length > 0
             ? [`背包成品：${bagNames.join("、")}（已并入候选，这些不在仓库里）`]
             : []),
@@ -1019,7 +1036,7 @@ ${describeBuild(build)}`,
         const slot = rows.find((row) => row.candidates > 0 && row.worn > 0)?.slot;
         if (build && slot) {
           const { results } = compareSlot(state, slot, build);
-          lines.push("", renderRankSummary(results), "", renderRankTable(results, 5));
+          lines.push("", renderRankTable(results, 5));
         } else if (!build) {
           lines.push("", '还没有角色快照：先 poe_build(action="import")，再 poe_compare()。');
         }
@@ -1131,8 +1148,15 @@ ${describeBuild(build)}`,
             target_node_id: String(to.id),
             from_node_id: String(from.id),
           });
-          if (text.trim())
-            return { content: [{ type: "text", text }], details: { ok: true, source: "pob" } };
+          if (text.trim()) {
+            // PoB 的 find_path_to_node 从单点起算，已分配的节点不算捷径；
+            // 同一条路线用 plan 常常少好几点，这里必须说清楚，否则数字会互相打架
+            const note = `\n（成本只从起点算。已分配节点能抄近路时用 poe_tree(action="plan") 核对真实点数。）`;
+            return {
+              content: [{ type: "text", text: text + note }],
+              details: { ok: true, source: "pob" },
+            };
+          }
           throw new Error("PoB 返回空路径");
         } catch {
           const path = shortestPath(data, from.id, to.id);
