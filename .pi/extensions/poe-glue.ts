@@ -29,6 +29,7 @@ import {
   getCharacterState,
   listCharacters,
   loadSession,
+  normalizeSessid,
   saveSession,
 } from "../../src/session.ts";
 import { countBySlot, syncAll, type SyncState } from "../../src/sync.ts";
@@ -749,6 +750,9 @@ ${describeBuild(build)}`,
       har: Type.Optional(
         Type.String({ description: "浏览器导出的 HAR 文件路径；当 sessid 缺失时从里面捞 Cookie" }),
       ),
+      character: Type.Optional(
+        Type.String({ description: "验证会话时用来探的角色；默认 build.json / 上次同步 / 最高级" }),
+      ),
       account: Type.Optional(Type.String({ description: "账号名，可省略" })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -834,35 +838,78 @@ ${describeBuild(build)}`,
           isError: true,
         };
       }
-      const account =
-        params.account ?? accountFromHar ?? (await detectAccount(sessid)) ?? undefined;
-      await saveSession(ctx.cwd, sessid, account);
-      try {
-        const characters = await listCharacters(sessid, account);
-        const preview = characters
-          .slice(0, 8)
-          .map((c) => `${c.name}(${c.level})`)
-          .join("、");
+      const normalized = normalizeSessid(sessid);
+      if (!normalized) {
         return {
           content: [
             {
               type: "text",
-              text: `会话已保存。读到 ${characters.length} 个角色：${preview || "无"}\n下一步：poe_sync()`,
+              text: [
+                "这段里没有 32 位十六进制的 POESESSID。",
+                "可以整条粘贴 Cookie（`POESESSID=…; cf_clearance=…`）、cURL 的 `-H 'Cookie: …'`，或只给那 32 位。",
+              ].join("\n"),
             },
           ],
-          details: { ok: true, characters: characters.length },
-        };
-      } catch (error) {
-        return {
-          content: [
-            {
-              type: "text",
-              text: `会话已保存，但校验失败：${(error as Error).message}。可直接试 poe_sync()。`,
-            },
-          ],
-          details: { ok: true, warning: true },
+          details: { ok: false },
+          isError: true,
         };
       }
+      sessid = normalized;
+      const account =
+        params.account ?? accountFromHar ?? (await detectAccount(sessid)) ?? undefined;
+
+      // 列表接口对过期会话也返回 200，只有角色物品接口能证明真的登录了
+      const built = await loadBuildFile(ctx.cwd);
+      const synced = await loadSync(ctx.cwd);
+      let probeName = params.character ?? built?.name ?? synced?.character;
+      let characters: { name: string; level: number }[] = [];
+      try {
+        characters = await listCharacters(sessid, account);
+        probeName ??= characters.toSorted((a, b) => b.level - a.level)[0]?.name;
+      } catch (error) {
+        return {
+          content: [{ type: "text", text: `会话无效：${(error as Error).message}` }],
+          details: { ok: false },
+          isError: true,
+        };
+      }
+
+      let verified = false;
+      if (probeName) {
+        const state = await getCharacterState(sessid, probeName, account);
+        verified = state.authenticated;
+      }
+      if (!verified) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: [
+                "会话未生效：接口返回的是未登录版本（没有 inventory、读不到背包）。",
+                "常见原因：复制时漏了字符、复制到了别的站点的 Cookie，或这条已经过期。",
+                "重新复制一次 POESESSID 再试；这次没有写入 session.json。",
+              ].join("\n"),
+            },
+          ],
+          details: { ok: false },
+          isError: true,
+        };
+      }
+
+      await saveSession(ctx.cwd, sessid, account, { verified });
+      const preview = characters
+        .slice(0, 8)
+        .map((c) => `${c.name}(${c.level})`)
+        .join("、");
+      return {
+        content: [
+          {
+            type: "text",
+            text: `会话已保存并验证通过（用 ${probeName} 探的）。角色：${preview || "无"}\n下一步：poe_sync()`,
+          },
+        ],
+        details: { ok: true, characters: characters.length, verified },
+      };
     },
   });
 

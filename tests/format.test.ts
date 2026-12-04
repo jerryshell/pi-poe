@@ -6,7 +6,7 @@ import { compareAll, type BuildContext } from "../src/evaluate.ts";
 import { parseItem } from "../src/item.ts";
 import { SLOT_DEFS } from "../src/slots.ts";
 import { stashItemToText, toStashItem } from "../src/stash.ts";
-import { extractSessionFromHar } from "../src/session.ts";
+import { extractSessionFromHar, normalizeSessid } from "../src/session.ts";
 
 const root = resolve(import.meta.dir, "..");
 const read = (p: string) => readFileSync(resolve(root, p), "utf8");
@@ -310,5 +310,22 @@ describe("在戴装备识别", () => {
   test("头盔的 inventoryId 是 Helm，不是 Helmet", () => {
     const def = SLOT_DEFS.find((entry) => entry.key === "helmet");
     expect(def?.wornIds).toContain("Helm");
+  });
+});
+
+describe("会话输入归一", () => {
+  const hex = "0123456789abcdef0123456789abcdef";
+  test("裸值、Cookie 头、cURL 三种写法都能归一", () => {
+    expect(normalizeSessid(hex)).toBe(hex);
+    expect(normalizeSessid(`POESESSID=${hex}`)).toBe(hex);
+    expect(normalizeSessid(`POESESSID=${hex.toUpperCase()}; cf_clearance=abc`)).toBe(hex);
+    expect(normalizeSessid(`curl 'https://x' -H 'Cookie: POESESSID=${hex}; a=1'`)).toBe(hex);
+    expect(normalizeSessid(`-b 'POESESSID=${hex}'`)).toBe(hex);
+  });
+
+  test("不是 32 位十六进制就拒绝", () => {
+    expect(normalizeSessid("abc")).toBeNull();
+    expect(normalizeSessid("")).toBeNull();
+    expect(normalizeSessid("POESESSID=short")).toBeNull();
   });
 });

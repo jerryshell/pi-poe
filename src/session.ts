@@ -16,7 +16,31 @@ interface PoeSession {
   sessid: string;
   account?: string;
   savedAt?: string;
+  /** 上次真实验证通过的时间（列表接口不算，它对过期会话也返回 200）。 */
+  verifiedAt?: string;
   source: "env" | "cache";
+}
+
+const SESSID_PATTERN = /^[0-9a-f]{32}$/i;
+
+/**
+ * 把用户粘过来的各种写法收敛成 32 位十六进制。
+ * 浏览器 DevTools 复制的是整条 Cookie，cURL 复制的是 `-H 'Cookie: …'`，
+ * 从文档里抄的常常只剩 `POESESSID=…`，三种都要能吃。
+ */
+export function normalizeSessid(raw: string): string | null {
+  let value = raw.trim();
+  if (!value) return null;
+  // cURL：-H 'Cookie: …' / --cookie '…' / -b '…'
+  const curl =
+    value.match(/-(?:H|b)\s*(['"])(.*?)\1/is) ?? value.match(/--cookie\s*(['"])(.*?)\1/is);
+  if (curl) value = curl[2];
+  value = value.replace(/^\s*cookie\s*:\s*/i, "");
+  value = value.replace(/^['"]|['"]$/g, "").trim();
+  const pair = value.match(/POESESSID\s*=\s*([^;\s"']+)/i);
+  if (pair) value = pair[1];
+  value = value.replace(/^['"]|['"]$/g, "").trim();
+  return SESSID_PATTERN.test(value) ? value.toLowerCase() : null;
 }
 
 function sessionPath(cwd = process.cwd()): string {
@@ -41,6 +65,7 @@ export async function saveSession(
   cwd: string,
   sessid: string,
   account?: string,
+  options: { verified?: boolean } = {},
 ): Promise<PoeSession> {
   const file = sessionPath(cwd);
   await mkdir(dirname(file), { recursive: true });
@@ -48,6 +73,7 @@ export async function saveSession(
     sessid,
     account,
     savedAt: new Date().toISOString(),
+    verifiedAt: options.verified ? new Date().toISOString() : undefined,
     source: "cache",
   };
   await writeFile(file, JSON.stringify(session, null, 2), "utf8");
