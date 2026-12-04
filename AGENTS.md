@@ -10,6 +10,11 @@
 4. 写入前先取来源：机制查补丁说明，数值查工具，查不到就标「需外部资料」或「需 PoB」。
 5. 注释只写为什么与约束，不复述代码；分段统一用 `// === 主题 ===`。
 6. 文档与注释用简体中文，遵循 docstyle：直角引号、中英文之间留白、不用第二人称、不用感叹号。标识符、命令、路径、字段名保持原样。
+7. 摩擦即缺陷：实际用起来别扭的地方就是项目的 bug，当次修掉，不留到下一轮。具体包括——
+   - 同一件事用户要提醒两次，就是默认值或提示词写错了；
+   - 输出里出现需要额外解释才能读懂的格式，就是渲染写错了；
+   - 需要绕行（手抄、自己 diff、反复重调）才能拿到数据，就是工具契约缺字段。
+   修法按第 6 节归属落到具体文件，能改代码就改代码，只能改文档就在文档里写清约束；两类都做不到时，在同一处写明为何不修。
 
 ## 1. 项目边界
 
@@ -102,9 +107,9 @@
 扩展工具（`poe-glue`）：
 
 - `poe_auth`：保存或检查 `POESESSID`，写入 `.pi/poe/session.json`。
-- `poe_sync`：同步角色、当前装备、仓库各槽位候选与背包成品，结果写入 `.pi/poe/sync.json`。白板底子只计数，不参与数值比较；未鉴定物品拿不到词缀，需提示重同步或手动贴文本。
+- `poe_sync`：同步角色、当前装备、仓库各槽位候选与背包成品，结果写入 `.pi/poe/sync.json`。默认角色取 `build.json` 里的名字，其次上次同步的角色，都没有才取该联盟最高级；背包成品并入候选，另在 `bag` 字段留来源并在输出里列名。白板底子只计数，不参与数值比较；未鉴定物品拿不到词缀，需提示重同步或手动贴文本。
 - `poe_item`：解析用户粘贴的物品文本，只返回摘要，不落盘。不读剪贴板。
-- `poe_compare`：按 `slot` 比较（默认 `belt`），候选超过 2 件时自动排序；珠宝无基线，只列词缀。`craft` 取 `none`、`free`（默认）、`all`，默认只计入非混沌工艺。没有会话或要临时比较时，用 `wornText` 传基准、`items` 传候选文本，两者都可与同步缓存并存。
+- `poe_compare`：按 `slot` 比较（默认 `belt`），候选超过 2 件时自动排序；珠宝无基线，只列词缀。`craft` 取 `none`、`free`（默认）、`all`，默认只计入非混沌工艺。没有会话或要临时比较时，用 `wornText` 传基准、`items` 传候选文本，两者都可与同步缓存并存。该工具只校验抗性与属性门槛，不校验等级需求；稀有物品的需求等级由词缀抬高，PoB 的 `requirements` 只按基底推导，以游戏内为准。
 - `poe_build`：角色快照的导入、读取、写入与模板。导入由 headless PoB 完成，只填生命、护盾、四抗、职业与等级。
 - `poe_stash`：仓库统计与排序，有会话即可用。
 - `poe_tree`：查询官方天赋树。`search`/`node`/`mastery` 查数据，`mine` 看角色，`path` 算路径，`power`/`plan` 走 PoB 计算。任何天赋结论都必须先查它。
@@ -129,7 +134,7 @@ MCP 只暴露 5 个 `direct` 工具：
 - MCP 由 `scripts/pob-mcp.mjs` 在运行期解析出绝对路径并注入环境变量。
 - 文档、配置、脚本及其示例不得出现绝对路径。
 - `vendor/` 不入库；重建使用 `scripts/setup-pob.ps1`，该脚本幂等并会重打上游补丁。
-- PoB 环境变量在 `scripts/pob-mcp.mjs` 中定义：`POB_LUA_ENABLED`、`POB_FORK_PATH`（指向 `src`）、`POB_CMD`。
+- PoB 环境变量在 `scripts/pob-mcp.mjs` 中定义：`POB_LUA_ENABLED`、`POB_FORK_PATH`（指向 `src`）、`POB_CMD`、`POE_MCP_SUITE_POB_DIR`（指向 `vendor/PathOfBuilding`，pob-mcp 的天赋数据加载器只认这个变量）。
 - 凭据在 `src/session.ts` 中定义：`POE_SESSID`、`POE_ACCOUNT` 优先，其次 `.pi/poe/session.json`；`POE_DISABLE_STASH=1` 可关闭仓库读取。
 - `.pi/poe/build-notes.md` 是本地构筑笔记，记录当前 build 的词缀优先级、升级里程碑与个人偏好，不入库。
 

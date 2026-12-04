@@ -7,7 +7,7 @@ import { getCharacterItems, listCharacters, loadSession, pickCharacter } from ".
 import { findItems, stashItemToText, type StashItem } from "./stash.ts";
 import { slotOf } from "./slots.ts";
 import { SLOT_DEFS, slotDef, type Slot } from "./slots.ts";
-import { loadBuildFile } from "./store.ts";
+import { loadBuildFile, loadSync } from "./store.ts";
 
 // === 类型 ===
 
@@ -21,6 +21,8 @@ export interface SyncState {
   worn: Partial<Record<Slot, string[]>>;
   /** 槽位 → 仓库候选的文本。 */
   candidates: Partial<Record<Slot, string[]>>;
+  /** 槽位 → 背包里的成品文本（已并入 candidates，这里保留来源以便区分）。 */
+  bag?: Partial<Record<Slot, string[]>>;
   stashTabs?: number;
   /** 背包成品数量（已并入候选）。 */
   bagItems?: number;
@@ -91,7 +93,11 @@ export async function syncAll(options: SyncOptions = {}): Promise<SyncState> {
   const league = options.league ?? process.env.POE_LEAGUE ?? build?.league ?? "Standard";
 
   const characters = await listCharacters(session.sessid, session.account);
-  const chosen = pickCharacter(characters, { character: options.character, league });
+  // 默认角色优先取 build.json 里的那个：仓库候选都是对着它算的，
+  // 按等级取会把比较对象换成一个没在玩的号。
+  const previous = await loadSync(cwd);
+  const preferred = options.character ?? build?.name ?? previous?.character;
+  const chosen = pickCharacter(characters, { character: preferred, league });
   if (!chosen) throw new Error("账号下没有可用角色");
 
   const items = await getCharacterItems(session.sessid, chosen.name, session.account);
@@ -103,6 +109,7 @@ export async function syncAll(options: SyncOptions = {}): Promise<SyncState> {
   }
 
   const candidates: Partial<Record<Slot, string[]>> = {};
+  const bag: Partial<Record<Slot, string[]>> = {};
   let stashTabs: number | undefined;
   let bagItems = 0;
   let bagBases = 0;
@@ -126,7 +133,9 @@ export async function syncAll(options: SyncOptions = {}): Promise<SyncState> {
       continue;
     }
     bagItems += 1;
-    (candidates[def.key] ??= []).push(stashItemToText(toStashItem(raw, "背包"), def.itemClass));
+    const text = stashItemToText(toStashItem(raw, "背包"), def.itemClass);
+    (bag[def.key] ??= []).push(text);
+    (candidates[def.key] ??= []).push(text);
   }
   let premiumTabs: boolean | undefined;
 
@@ -157,6 +166,7 @@ export async function syncAll(options: SyncOptions = {}): Promise<SyncState> {
     league: chosen.league ?? league,
     worn,
     candidates,
+    bag,
     stashTabs,
     bagItems,
     bagBases,

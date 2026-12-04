@@ -21,6 +21,9 @@ if (!existsSync(entry)) {
 const command = resolve(root, layout.pobCommand);
 process.env.POB_LUA_ENABLED ??= "true";
 process.env.POB_FORK_PATH ??= resolve(root, layout.pobFork, "src");
+// pob-mcp 自己的天赋数据加载器按「<suite>/PathOfBuilding」找 TreeData，
+// vendor/ 布局对不上，不显式指定就只有偏路 fallback，最后报两份数据源都失败。
+process.env.POE_MCP_SUITE_POB_DIR ??= resolve(root, layout.pobFork);
 process.env.POB_CMD ??= existsSync(command) ? command : "luajit";
 
 // 仓库与角色导入共用同一个会话 cookie，避免维护两套变量名

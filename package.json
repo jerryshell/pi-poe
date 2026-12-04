@@ -8,7 +8,7 @@
     "compare": "bun cli.ts compare fixtures/belts/*.txt --build fixtures/build.json",
     "demo": "bun cli.ts compare fixtures/belts/00-worn.txt fixtures/belts/01-rift-lash.txt fixtures/belts/02-gloom-bind.txt fixtures/belts/03-trek-cord.txt --build fixtures/build.json",
     "parse": "bun cli.ts parse fixtures/belts/01-rift-lash.txt",
-    "test": "bun test tests/item.test.ts",
+    "test": "bun test",
     "rank": "bun cli.ts rank fixtures/belts/00-worn.txt fixtures/belts/01-rift-lash.txt fixtures/belts/02-gloom-bind.txt fixtures/belts/03-trek-cord.txt --build fixtures/build.json",
     "pob": "bun cli.ts pob",
     "typecheck": "bun check",

@@ -14,7 +14,12 @@ import { readFile } from "node:fs/promises";
 
 import { parseItem, summarize, looksLikeItem, type ParsedItem } from "../../src/item.ts";
 import { describeBuild, disposalFor, type BuildContext } from "../../src/evaluate.ts";
-import { renderRankSummary, renderRankTable, renderReport, renderTable } from "../../src/format.ts";
+import {
+  renderMultiWornReport,
+  renderRankSummary,
+  renderRankTable,
+  renderReport,
+} from "../../src/format.ts";
 import { priceByName } from "../../src/market.ts";
 import { findItems, resolveCreds, stashItemToText, stashStatus } from "../../src/stash.ts";
 import {
@@ -270,21 +275,20 @@ export default function (pi: ExtensionAPI) {
       const body =
         wornItems.length === 1
           ? renderReport(wornItems[0], sorted, build)
-          : [
-              `## ${def.label}比较`,
-              "",
-              `基准：${wornItems.map((item) => item.name || item.baseType).join(" / ")}（逐条取更合适的槽位）`,
-              "",
-              renderRankSummary(sorted),
-              "",
-              renderTable(sorted),
-            ].join("\n");
+          : renderMultiWornReport(
+              def.label,
+              wornItems.map((item) => item.name || item.baseType),
+              sorted,
+            );
+      // 单基线报告的表格不带摘要，摘要由外层补；多基线报告自己已含，不重复
+      const summaryLine =
+        wornItems.length === 1 && candidates.length > 2 ? `${renderRankSummary(sorted)}\n\n` : "";
 
       return {
         content: [
           {
             type: "text",
-            text: `结论：${headline}\n\n${candidates.length > 2 ? `${renderRankSummary(sorted)}\n\n` : ""}${body}`,
+            text: `结论：${headline}\n\n${summaryLine}${body}`,
           },
         ],
         details: {
@@ -798,7 +802,12 @@ ${describeBuild(build)}`,
       "Use poe_sync(force=true) only when the stash changed and the cache is stale.",
     ],
     parameters: Type.Object({
-      character: Type.Optional(Type.String({ description: "角色名；默认取该联盟等级最高的角色" })),
+      character: Type.Optional(
+        Type.String({
+          description:
+            "角色名；默认取 build.json 里的角色，其次上次同步的角色，都没有才取该联盟最高级",
+        }),
+      ),
       league: Type.Optional(Type.String({ description: "联盟名；默认取角色所在联盟" })),
       force: Type.Optional(Type.Boolean({ description: "忽略 15 分钟缓存重新扫描" })),
       skipStash: Type.Optional(Type.Boolean({ description: "只同步角色装备" })),
@@ -820,9 +829,18 @@ ${describeBuild(build)}`,
         await saveSync(ctx.cwd, state);
 
         const rows = countBySlot(state);
+        const bagNames = Object.values(state.bag ?? {})
+          .flat()
+          .map((text) => {
+            const item = parseItem(text);
+            return item.name || item.baseType;
+          });
         const lines = [
           `已同步：${state.character}（${state.klass} ${state.level} 级，${state.league}）`,
           `扫描 ${state.stashTabs ?? 0} 个 tab · 付费仓库页：${state.premiumTabs ? "有" : "无"} · 背包：${state.bagItems ?? 0} 件成品、${state.bagBases ?? 0} 件底子、${state.bagUnidentified ?? 0} 件未鉴定`,
+          ...(bagNames.length > 0
+            ? [`背包成品：${bagNames.join("、")}（已并入候选，这些不在仓库里）`]
+            : []),
           ...rows.map(
             (row) =>
               `- ${row.label}：仓库 ${row.candidates} 条${row.worn > 0 ? `，在戴 ${row.worn}` : ""}`,

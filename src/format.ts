@@ -123,6 +123,33 @@ export function renderTable(results: CandidateResult[]): string[] {
   return out;
 }
 
+/**
+ * 多基线报告（戒指两只、双持等）。
+ * 表格行必须展开进同一次 join，否则数组会被按逗号拼成一行。
+ */
+export function renderMultiWornReport(
+  label: string,
+  wornNames: string[],
+  results: CandidateResult[],
+): string {
+  const out: string[] = [
+    `## ${label}比较`,
+    "",
+    `基准：${wornNames.join(" / ")}（逐条取更合适的槽位）`,
+    "",
+    renderRankSummary(results),
+    "",
+  ];
+  out.push(...renderTable(results));
+  if (results.some((r) => r.warnings.some((w) => w.includes("未量化")))) {
+    out.push("");
+    out.push(
+      "> 含未量化词缀的候选，最终结论要交给 PoB（pob-mcp / luajit HeadlessWrapper）。本表只覆盖可加减的数值轴。",
+    );
+  }
+  return out.join("\n");
+}
+
 // === 排序摘要 ===
 
 /** 批量筛选的摘要：多少条能换、多少条要看、多少条直接出局。 */
