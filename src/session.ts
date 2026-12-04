@@ -179,6 +179,48 @@ interface CharacterItems {
   authenticated: boolean;
 }
 
+/**
+ * 从浏览器导出的 HAR 里捞 POESESSID。
+ * Chrome 的「Export HAR (sanitized)」会删掉 Cookie 头，此时返回 sanitized=true，
+ * 调用方应当提示重新导出而不是报「格式错误」。
+ */
+export function extractSessionFromHar(text: string): {
+  sessid?: string;
+  account?: string;
+  sanitized: boolean;
+} {
+  let entries: any[];
+  try {
+    const har = JSON.parse(text);
+    entries = har?.log?.entries ?? [];
+  } catch {
+    throw new Error("HAR 不是合法 JSON");
+  }
+  if (!Array.isArray(entries) || entries.length === 0) return { sanitized: true };
+  let sessid: string | undefined;
+  let account: string | undefined;
+  for (const entry of entries) {
+    const request = entry?.request ?? {};
+    const cookies = Array.isArray(request.cookies) ? request.cookies : [];
+    for (const cookie of cookies) {
+      if (cookie?.name === "POESESSID" && typeof cookie.value === "string") sessid ??= cookie.value;
+    }
+    const headers = Array.isArray(request.headers) ? request.headers : [];
+    for (const header of headers) {
+      if (String(header?.name).toLowerCase() !== "cookie") continue;
+      const hit = String(header.value ?? "").match(/POESESSID=([0-9a-f]{32})/);
+      if (hit) sessid ??= hit[1];
+    }
+    if (!account) {
+      const body = String(request?.postData?.text ?? "");
+      const hit = body.match(/accountName=([^&]+)/);
+      if (hit) account = decodeURIComponent(hit[1]);
+    }
+    if (sessid && account) break;
+  }
+  return { sessid, account, sanitized: !sessid };
+}
+
 export async function getCharacterState(
   sessid: string,
   character: string,

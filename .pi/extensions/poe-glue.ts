@@ -25,6 +25,8 @@ import { findItems, resolveCreds, stashItemToText, stashStatus } from "../../src
 import {
   clearSession,
   detectAccount,
+  extractSessionFromHar,
+  getCharacterState,
   listCharacters,
   loadSession,
   saveSession,
@@ -718,12 +720,33 @@ ${describeBuild(build)}`,
     parameters: Type.Object({
       action: StringEnum(["status", "set", "clear"] as const),
       sessid: Type.Optional(Type.String({ description: "POESESSID，32 位十六进制" })),
+      har: Type.Optional(
+        Type.String({ description: "浏览器导出的 HAR 文件路径；当 sessid 缺失时从里面捞 Cookie" }),
+      ),
       account: Type.Optional(Type.String({ description: "账号名，可省略" })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       if (params.action === "status") {
         const status = await stashStatus(ctx.cwd);
         const synced = await loadSync(ctx.cwd);
+        // 过期的会话在商店/背包接口上只表现为「未登录数据」，必须主动探一次
+        let valid: boolean | null = null;
+        const probeCharacter = synced?.character ?? (await loadBuildFile(ctx.cwd))?.name;
+        if (status.hasSession && probeCharacter) {
+          const session = await loadSession(ctx.cwd);
+          if (session?.sessid) {
+            try {
+              const state = await getCharacterState(
+                session.sessid,
+                probeCharacter,
+                session.account,
+              );
+              valid = state.authenticated;
+            } catch {
+              valid = false;
+            }
+          }
+        }
         return {
           content: [
             {
@@ -731,6 +754,7 @@ ${describeBuild(build)}`,
               text: [
                 `会话：${status.hasSession ? "已保存" : "未保存"}（来源：${status.source ?? "无"}）`,
                 `账号：${status.account ?? "未知"}`,
+                `有效性：${valid == null ? "未探测" : valid ? "有效" : "已失效，重新保存 POESESSID"}`,
                 `仓库：${status.hasSession ? "可用" : "不可用"}`,
                 synced
                   ? `上次同步：${synced.character} ${synced.level} 级 · ${Object.values(synced.candidates).reduce((n, list) => n + (list?.length ?? 0), 0)} 条候选 · ${synced.syncedAt}`
@@ -750,15 +774,42 @@ ${describeBuild(build)}`,
         };
       }
 
-      if (!params.sessid) {
+      let sessid = params.sessid?.trim();
+      let accountFromHar: string | undefined;
+      if (!sessid && params.har) {
+        const harText = await readFile(params.har, "utf8");
+        const found = extractSessionFromHar(harText);
+        if (!found.sessid) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: [
+                  `HAR 里没有 POESESSID：${params.har}`,
+                  "多半是导出时选了「Export HAR (sanitized)」，Cookie 被删掉了。",
+                  "两个办法：DevTools 的 Application → Cookies → pathofexile.com 直接复制 POESESSID；",
+                  "或用包含敏感数据的导出方式重新抓一次。",
+                ].join("\n"),
+              },
+            ],
+            details: { ok: false },
+            isError: true,
+          };
+        }
+        sessid = found.sessid;
+        accountFromHar = found.account;
+      }
+      if (!sessid) {
         return {
-          content: [{ type: "text", text: "action=set 需要 sessid 参数。" }],
+          content: [
+            { type: "text", text: "action=set 需要 sessid 参数，或传 har 路径从抓包里取。" },
+          ],
           details: { ok: false },
           isError: true,
         };
       }
-      const sessid = params.sessid.trim();
-      const account = params.account ?? (await detectAccount(sessid)) ?? undefined;
+      const account =
+        params.account ?? accountFromHar ?? (await detectAccount(sessid)) ?? undefined;
       await saveSession(ctx.cwd, sessid, account);
       try {
         const characters = await listCharacters(sessid, account);

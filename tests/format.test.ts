@@ -5,6 +5,7 @@ import { renderMultiWornReport, renderTable } from "../src/format.ts";
 import { compareAll, type BuildContext } from "../src/evaluate.ts";
 import { parseItem } from "../src/item.ts";
 import { stashItemToText, toStashItem } from "../src/stash.ts";
+import { extractSessionFromHar } from "../src/session.ts";
 
 const root = resolve(import.meta.dir, "..");
 const read = (p: string) => readFileSync(resolve(root, p), "utf8");
@@ -229,5 +230,38 @@ describe("防御属性行", () => {
       ].join("\n"),
     );
     expect(item.stats.energyShield).toBe(10);
+  });
+});
+
+const harWithCookie = (cookieHeader?: string) =>
+  JSON.stringify({
+    log: {
+      entries: [
+        {
+          request: {
+            url: "https://www.pathofexile.com/character-window/get-items",
+            headers: cookieHeader ? [{ name: "Cookie", value: cookieHeader }] : [],
+            cookies: [],
+            postData: { text: "accountName=SugarOldDuck%231390&realm=pc&character=xQxiNec" },
+          },
+        },
+      ],
+    },
+  });
+
+describe("HAR 取会话", () => {
+  test("有 Cookie 头时取出 POESESSID 与账号", () => {
+    const found = extractSessionFromHar(
+      harWithCookie("POESESSID=0123456789abcdef0123456789abcdef; cf_clearance=abc"),
+    );
+    expect(found.sessid).toBe("0123456789abcdef0123456789abcdef");
+    expect(found.account).toBe("SugarOldDuck#1390");
+    expect(found.sanitized).toBe(false);
+  });
+
+  test("脱敏导出的 HAR 明确标成 sanitized", () => {
+    const found = extractSessionFromHar(harWithCookie());
+    expect(found.sessid).toBeUndefined();
+    expect(found.sanitized).toBe(true);
   });
 });
