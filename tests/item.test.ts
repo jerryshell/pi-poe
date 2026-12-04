@@ -193,7 +193,8 @@ describe("中文物品文本", () => {
     expect(item.itemLevel).toBe(66);
     expect(item.requirements).toEqual({ level: 49, dex: 30, int: 30 });
     expect(item.stats.life).toBe(121);
-    expect(item.stats.evasion).toBe(60);
+    // 闪避取属性行的最终值 165；`+60 点闪避值` 是本地词缀，已经在属性里了
+    expect(item.stats.evasion).toBe(165);
     expect(item.stats.res.lightning).toBe(12);
     expect(item.stats.attrs.int).toBe(23);
     expect(item.unrecognised).toHaveLength(0);

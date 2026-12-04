@@ -848,6 +848,13 @@ ${describeBuild(build)}`,
         ];
 
         const build = await loadBuildFile(ctx.cwd);
+        // 快照比角色旧是常见状态：用旧快照做比较会算错抗性与生命
+        if (build?.level != null && build.level !== state.level) {
+          lines.push(
+            "",
+            `⚠️ 角色快照停在 ${build.level} 级，角色已 ${state.level} 级 —— 先 poe_build(action="import") 再比较。`,
+          );
+        }
         const slot = rows.find((row) => row.candidates > 0 && row.worn > 0)?.slot;
         if (build && slot) {
           const { results } = compareSlot(state, slot, build);

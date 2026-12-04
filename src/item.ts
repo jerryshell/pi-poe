@@ -404,6 +404,24 @@ function applyChineseStatLine(stats: StatBlock, rawLine: string): boolean {
 
 // === 物品解析 ===
 
+/**
+ * 护甲件上的本地防御词缀：属性行已经是最终值，词缀不再重复累加。
+ * 只对已有对应属性行的类型生效，首饰上的同名词缀仍然是全局加成。
+ */
+function isLocalDefence(text: string, local: Set<"armour" | "evasion" | "energyShield">): boolean {
+  if (local.size === 0) return false;
+  const line = text
+    .replace(/\(\s*\d+(?:\.\d+)?\s*-\s*\d+(?:\.\d+)?\s*\)/g, "")
+    .replace(/\s*\([^)]*\)\s*$/, "")
+    .trim();
+  if (local.has("armour") && /^\+?\d+\s*(to Armour|点?护甲)$/i.test(line)) return true;
+  if (local.has("evasion") && /^\+?\d+\s*(to Evasion Rating|点?(闪避值|闪避等级))$/i.test(line))
+    return true;
+  if (local.has("energyShield") && /^\+?\d+\s*(to maximum Energy Shield|最大能量护盾)$/i.test(line))
+    return true;
+  return false;
+}
+
 /** 解析游戏内的单行需求：`Requires Level 21, 34 Str, 34 Int`。 */
 function applyRequiresLine(item: ParsedItem, line: string): void {
   const level = line.match(/Level\s*(\d+)/i);
@@ -493,11 +511,29 @@ export function parseItem(raw: string): ParsedItem {
   let seenModBlock = 0;
 
   // 孔位行可能在独立分区，也可能跟 Item Level 同段，先整体扫一遍
+  const localDefence = new Set<"armour" | "evasion" | "energyShield">();
   for (const line of blocks.flat()) {
     const text = line.trim();
     if (/^(Sockets|插槽)\s*[:：]/i.test(text)) applySockets(item, text);
     // 游戏内是单行：`Requires Level 21, 34 Str, 34 Int`
     if (/^Requires Level/i.test(text)) applyRequiresLine(item, text);
+    // 装备自带的护甲/闪避/护盾来自属性行，不是词缀；漏掉会把胸甲的护盾算成 0
+    const defence = text.match(
+      /^(Armour|Evasion Rating|Energy Shield|护甲|闪避值|能量护盾)\s*[:：]\s*([\d,]+)/i,
+    );
+    if (!defence) continue;
+    const value = Number(defence[2].replace(/,/g, ""));
+    const key = defence[1].toLowerCase();
+    if (key === "armour" || key === "护甲") {
+      item.stats.armour += value;
+      localDefence.add("armour");
+    } else if (key === "energy shield" || key === "能量护盾") {
+      item.stats.energyShield += value;
+      localDefence.add("energyShield");
+    } else {
+      item.stats.evasion += value;
+      localDefence.add("evasion");
+    }
   }
 
   for (const block of blocks.slice(1)) {
@@ -533,9 +569,9 @@ export function parseItem(raw: string): ParsedItem {
 
     if (/^(Sockets|插槽)\s*[:：]/i.test(head)) continue;
 
-    if (
-      /^(Level|Map Tier|Stack Size|League|Radius|闪避值|能量护盾|护甲|闪避等级)\s*[:：]/i.test(head)
-    ) {
+    if (/^(Armour|Evasion Rating|Energy Shield|护甲|闪避值|能量护盾)\s*[:：]/i.test(head)) continue;
+
+    if (/^(Level|Map Tier|Stack Size|League|Radius|闪避等级)\s*[:：]/i.test(head)) {
       continue;
     }
 
@@ -584,7 +620,9 @@ export function parseItem(raw: string): ParsedItem {
       const k = tagOf(line) ?? kind;
       const text = clean(line);
       item.mods.push({ text, kind: k });
-      const handled = applyStatLine(item.stats, line);
+      // 护甲件的 `+X to Armour / Evasion Rating / maximum Energy Shield` 是本地词缀，
+      // 属性行已经把它算进最终数值了，再加一遍就是双重计数
+      const handled = isLocalDefence(text, localDefence) || applyStatLine(item.stats, line);
       if (!handled) item.unrecognised.push(text);
     }
   }

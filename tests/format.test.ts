@@ -193,3 +193,41 @@ describe("游戏内单行需求", () => {
     expect(item.requirements.int).toBe(34);
   });
 });
+
+describe("防御属性行", () => {
+  test("护甲件的防御值取属性行，本地词缀不重复累加", () => {
+    const item = parseItem(
+      [
+        "Item Class: Body Armours",
+        "Rarity: Rare",
+        "Test Vest",
+        "Silken Vest",
+        "--------",
+        "Armour: 171",
+        "Energy Shield: 44",
+        "--------",
+        "Requirements:",
+        "Level: 21",
+        "--------",
+        "+9 to maximum Energy Shield",
+      ].join("\n"),
+    );
+    expect(item.stats.armour).toBe(171);
+    expect(item.stats.energyShield).toBe(44);
+    expect(item.unrecognised).toHaveLength(0);
+  });
+
+  test("首饰没有属性行时，护盾词缀照常累加", () => {
+    const item = parseItem(
+      [
+        "Item Class: Rings",
+        "Rarity: Rare",
+        "Test Ring",
+        "Iron Ring",
+        "--------",
+        "+10 to maximum Energy Shield",
+      ].join("\n"),
+    );
+    expect(item.stats.energyShield).toBe(10);
+  });
+});

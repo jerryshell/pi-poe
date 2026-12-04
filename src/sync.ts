@@ -3,7 +3,7 @@
  * 只扫一次仓库，按槽位分组；工具层按需取用。
  */
 
-import { getCharacterItems, listCharacters, loadSession, pickCharacter } from "./session.ts";
+import { getCharacterState, listCharacters, loadSession, pickCharacter } from "./session.ts";
 import { findItems, stashItemToText, toStashItem, type StashItem } from "./stash.ts";
 import { slotOf } from "./slots.ts";
 import { SLOT_DEFS, slotDef, type Slot } from "./slots.ts";
@@ -82,7 +82,15 @@ export async function syncAll(options: SyncOptions = {}): Promise<SyncState> {
   const chosen = pickCharacter(characters, { character: preferred, league });
   if (!chosen) throw new Error("账号下没有可用角色");
 
-  const items = await getCharacterItems(session.sessid, chosen.name, session.account);
+  const state = await getCharacterState(session.sessid, chosen.name, session.account);
+  if (!state.authenticated) {
+    // 过期会话只会退回「未登录版」数据：装备还在，背包被抹掉，仓库随后 403。
+    // 静默接受会把「背包没东西」当成事实写进缓存。
+    throw new Error(
+      "会话未生效：接口返回的是未登录版本（没有 inventory，也读不到背包）。先重新保存一次 POESESSID 再同步。",
+    );
+  }
+  const items = state.items;
   const worn: Partial<Record<Slot, string[]>> = {};
   for (const raw of items) {
     const def = SLOT_DEFS.find((entry) => entry.wornIds.includes(raw.inventoryId ?? ""));

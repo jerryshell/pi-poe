@@ -169,17 +169,30 @@ interface RawCharacterItem {
 /** 取角色当前装备与背包物品。 */
 // === 装备与背包 ===
 
-export async function getCharacterItems(
+interface CharacterItems {
+  items: RawCharacterItem[];
+  /**
+   * 会话是否真的生效。
+   * 过期的 POESESSID 不会报错，接口只是换回未登录版本：只给装备、不给背包，
+   * 而且响应里没有 inventory 字段。抓包对比确认过这一点。
+   */
+  authenticated: boolean;
+}
+
+export async function getCharacterState(
   sessid: string,
   character: string,
   account?: string,
-): Promise<RawCharacterItem[]> {
+): Promise<CharacterItems> {
   const data = await postForm("/character-window/get-items", sessid, {
     ...(account ? { accountName: account } : {}),
     realm: "pc",
     character,
   });
-  return Array.isArray(data?.items) ? (data.items as RawCharacterItem[]) : [];
+  return {
+    items: Array.isArray(data?.items) ? (data.items as RawCharacterItem[]) : [],
+    authenticated: data?.inventory != null,
+  };
 }
 
 // === 选择角色 ===

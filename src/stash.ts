@@ -71,6 +71,10 @@ export interface StashItem {
   reqLevel?: number;
   /** 需求属性，换装时同样是硬门槛。 */
   reqAttrs?: { str?: number; dex?: number; int?: number };
+  /** 装备自带的护甲/闪避/护盾：这些在 properties 里，不是词缀。 */
+  defences?: { armour?: number; evasion?: number; energyShield?: number };
+  /** 品质：影响护甲/闪避数值，比较时顺手带上。 */
+  quality?: number;
 }
 
 interface RawTab {
@@ -101,6 +105,7 @@ interface RawItem {
   corrupted?: boolean;
   sockets?: { group?: number; sColour?: string; colour?: string }[];
   requirements?: { name?: string; values?: [string, number][] }[];
+  properties?: { name?: string; values?: [string, number][] }[];
 }
 
 /** 仓库接口自带 requirements，取其中一项；没有就返回 undefined。 */
@@ -109,6 +114,15 @@ function requirementOf(item: RawItem, name: string): number | undefined {
   const raw = entry?.values?.[0]?.[0];
   const value = raw == null ? NaN : Number(raw);
   return Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+/** 从 properties 里取一项数值（护甲、闪避、护盾、品质）。 */
+function propertyOf(item: RawItem, name: string): number | undefined {
+  const entry = (item.properties ?? []).find((prop) => prop.name === name);
+  const raw = entry?.values?.[0]?.[0];
+  if (raw == null) return undefined;
+  const value = Number(String(raw).replace(/[^\d.-]/g, ""));
+  return Number.isFinite(value) ? value : undefined;
 }
 
 /** 仓库原始物品的孔数与最长连线；没有孔位时返回 0。 */
@@ -267,6 +281,12 @@ export function toStashItem(raw: RawItem, tab: string): StashItem {
     corrupted: raw.corrupted,
     sockets: socketSummary(raw).sockets,
     links: socketSummary(raw).links,
+    defences: {
+      armour: propertyOf(raw, "Armour"),
+      evasion: propertyOf(raw, "Evasion Rating"),
+      energyShield: propertyOf(raw, "Energy Shield"),
+    },
+    quality: propertyOf(raw, "Quality"),
     reqLevel: requirementOf(raw, "Level"),
     reqAttrs: {
       str: requirementOf(raw, "Str"),
@@ -343,6 +363,13 @@ export function stashItemToText(item: StashItem, itemClass = "Belts"): string {
   }
   if (item.ilvl != null) lines.push("--------", `Item Level: ${item.ilvl}`);
   if (item.sockets) lines.push(`Sockets: ${item.sockets} (${item.links ?? item.sockets}-link)`);
+  const defenceLines: string[] = [];
+  if (item.quality) defenceLines.push(`Quality: +${item.quality}%`);
+  if (item.defences?.armour) defenceLines.push(`Armour: ${item.defences.armour}`);
+  if (item.defences?.evasion) defenceLines.push(`Evasion Rating: ${item.defences.evasion}`);
+  if (item.defences?.energyShield)
+    defenceLines.push(`Energy Shield: ${item.defences.energyShield}`);
+  if (defenceLines.length > 0) lines.push(...defenceLines);
   if (item.reqLevel || item.reqAttrs) {
     lines.push("--------", "Requirements:");
     if (item.reqLevel) lines.push(`Level: ${item.reqLevel}`);
