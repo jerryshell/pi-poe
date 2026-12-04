@@ -113,3 +113,34 @@ describe("孔位信息", () => {
     expect(lines.join("\n")).toContain("4 连");
   });
 });
+
+const chestWithLevel = (level: number) =>
+  parseItem(
+    [
+      "Item Class: Body Armours",
+      "Rarity: Rare",
+      "Empyrean Skin",
+      "Padded Jacket",
+      "--------",
+      "Item Level: 66",
+      "--------",
+      "Requirements:",
+      `Level: ${level}`,
+      "--------",
+      "+121 to maximum Life",
+      "+12% to Lightning Resistance",
+    ].join("\n"),
+  );
+
+describe("需求等级门槛", () => {
+  test("等级不够直接拦，不因为词缀好看就放过", () => {
+    const [result] = compareAll(worn, [chestWithLevel(49)], { ...build, level: 26 });
+    expect(result.verdict).toBe("不换");
+    expect(result.gates.join()).toContain("需求等级 49");
+  });
+
+  test("等级够就不加门槛", () => {
+    const [result] = compareAll(worn, [chestWithLevel(26)], { ...build, level: 26 });
+    expect(result.gates.join()).not.toContain("需求等级");
+  });
+});

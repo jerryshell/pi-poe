@@ -140,7 +140,13 @@ export function compareCandidate(
     }
   }
 
-  // 3) 生命池：软告警，不直接拦
+  // 3) 等级门槛：稀有件的需求等级由词缀抬高，只按基底算会错判成能穿
+  const needLevel = candidate.requirements?.level;
+  if (build.level != null && needLevel != null && needLevel > build.level) {
+    gates.push(`需求等级 ${needLevel} > 当前 ${build.level}`);
+  }
+
+  // 4) 生命池：软告警，不直接拦
   const poolDelta = dLife + dEs;
   if (poolDelta <= -250) {
     warnings.push(`有效生命池 ${signed(poolDelta)}，换上去会明显变脆`);
@@ -159,7 +165,7 @@ export function compareCandidate(
   let resSum = 0;
   for (const key of RES_KEYS) resSum += res[key];
 
-  // 4) 特殊词缀：数值轴之外的东西，必须交给 PoB / 人工
+  // 5) 特殊词缀：数值轴之外的东西，必须交给 PoB / 人工
   const special = candidate.unrecognised.filter(
     (line) => !/^(Corrupted|Mirrored|Synthesised Item)$/i.test(line),
   );

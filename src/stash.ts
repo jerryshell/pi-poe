@@ -67,6 +67,10 @@ export interface StashItem {
   sockets?: number;
   /** 最长连线孔数：找四连/五连底子靠它。 */
   links?: number;
+  /** 需求等级：稀有件的词缀会把它抬高，不能只按基底算。 */
+  reqLevel?: number;
+  /** 需求属性，换装时同样是硬门槛。 */
+  reqAttrs?: { str?: number; dex?: number; int?: number };
 }
 
 interface RawTab {
@@ -96,6 +100,15 @@ interface RawItem {
   utilityMods?: RawMod[];
   corrupted?: boolean;
   sockets?: { group?: number; sColour?: string; colour?: string }[];
+  requirements?: { name?: string; values?: [string, number][] }[];
+}
+
+/** 仓库接口自带 requirements，取其中一项；没有就返回 undefined。 */
+function requirementOf(item: RawItem, name: string): number | undefined {
+  const entry = (item.requirements ?? []).find((req) => req.name === name);
+  const raw = entry?.values?.[0]?.[0];
+  const value = raw == null ? NaN : Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
 /** 仓库原始物品的孔数与最长连线；没有孔位时返回 0。 */
@@ -243,6 +256,12 @@ async function collectTab(
     corrupted: item.corrupted,
     sockets: socketSummary(item).sockets,
     links: socketSummary(item).links,
+    reqLevel: requirementOf(item, "Level"),
+    reqAttrs: {
+      str: requirementOf(item, "Str"),
+      dex: requirementOf(item, "Dex"),
+      int: requirementOf(item, "Int"),
+    },
   }));
 }
 
@@ -313,6 +332,13 @@ export function stashItemToText(item: StashItem, itemClass = "Belts"): string {
   }
   if (item.ilvl != null) lines.push("--------", `Item Level: ${item.ilvl}`);
   if (item.sockets) lines.push(`Sockets: ${item.sockets} (${item.links ?? item.sockets}-link)`);
+  if (item.reqLevel || item.reqAttrs) {
+    lines.push("--------", "Requirements:");
+    if (item.reqLevel) lines.push(`Level: ${item.reqLevel}`);
+    if (item.reqAttrs?.str) lines.push(`Str: ${item.reqAttrs.str}`);
+    if (item.reqAttrs?.dex) lines.push(`Dex: ${item.reqAttrs.dex}`);
+    if (item.reqAttrs?.int) lines.push(`Int: ${item.reqAttrs.int}`);
+  }
   const section = (label: string, mods?: RawMod[]) => {
     if (!mods || mods.length === 0) return;
     lines.push("--------");
