@@ -404,6 +404,24 @@ function applyChineseStatLine(stats: StatBlock, rawLine: string): boolean {
 
 // === 物品解析 ===
 
+/**
+ * 孔位行两种写法都认：游戏内 `B-B-B-R B`（空格分组）与仓库生成的 `5 (5-link)`。
+ * 空格把不同连线分开，所以最长那段就是最大连数。
+ */
+function applySockets(item: ParsedItem, line: string): void {
+  const value = line.replace(/^[^:：]*[:：]\s*/, "");
+  const linkMatch = value.match(/\((\d+)-link\)/i);
+  if (linkMatch) {
+    item.links = +linkMatch[1];
+    item.sockets = firstNumber(value) ?? item.links;
+    return;
+  }
+  const colors = value.replace(/\(.*?\)/g, "").trim();
+  const groups = colors.split(/\s+/).filter(Boolean);
+  item.sockets = groups.reduce((sum, group) => sum + group.replace(/-/g, "").length, 0);
+  item.links = Math.max(0, ...groups.map((group) => group.replace(/-/g, "").length));
+}
+
 export function parseItem(raw: string): ParsedItem {
   const lines = raw
     .replace(/\r\n?/g, "\n")
@@ -460,6 +478,13 @@ export function parseItem(raw: string): ParsedItem {
 
   let seenModBlock = 0;
 
+  // 孔位行可能在独立分区，也可能跟 Item Level 同段，先整体扫一遍
+  for (const line of blocks.flat()) {
+    const text = line.trim();
+    if (!/^(Sockets|插槽)\s*[:：]/i.test(text)) continue;
+    applySockets(item, text);
+  }
+
   for (const block of blocks.slice(1)) {
     const body = block.map((l) => l.trim()).filter(Boolean);
     if (body.length === 0) continue;
@@ -491,21 +516,7 @@ export function parseItem(raw: string): ParsedItem {
       continue;
     }
 
-    if (/^(Sockets|插槽)\s*[:：]/i.test(head)) {
-      // 两种写法都认：游戏内 `B-B-B-R`（空格分组）与仓库生成的 `5 (5-link)`
-      const compact = head.replace(/^[^:：]*[:：]\s*/, "");
-      const linkMatch = compact.match(/\((\d+)-link\)/i);
-      const colors = compact.replace(/\(.*?\)/g, "").trim();
-      if (linkMatch) {
-        item.links = +linkMatch[1];
-        item.sockets = firstNumber(colors) ?? item.links;
-      } else {
-        const groups = colors.split(/\s+/).filter(Boolean);
-        item.sockets = groups.reduce((sum, g) => sum + g.replace(/-/g, "").length, 0);
-        item.links = Math.max(0, ...groups.map((g) => g.replace(/-/g, "").length));
-      }
-      continue;
-    }
+    if (/^(Sockets|插槽)\s*[:：]/i.test(head)) continue;
 
     if (
       /^(Level|Map Tier|Stack Size|League|Radius|闪避值|能量护盾|护甲|闪避等级)\s*[:：]/i.test(head)

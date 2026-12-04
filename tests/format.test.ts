@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { renderMultiWornReport, renderTable } from "../src/format.ts";
 import { compareAll, type BuildContext } from "../src/evaluate.ts";
 import { parseItem } from "../src/item.ts";
+import { stashItemToText, toStashItem } from "../src/stash.ts";
 
 const root = resolve(import.meta.dir, "..");
 const read = (p: string) => readFileSync(resolve(root, p), "utf8");
@@ -142,5 +143,30 @@ describe("需求等级门槛", () => {
   test("等级够就不加门槛", () => {
     const [result] = compareAll(worn, [chestWithLevel(26)], { ...build, level: 26 });
     expect(result.gates.join()).not.toContain("需求等级");
+  });
+});
+
+describe("原始物品还原", () => {
+  test("孔位与需求等级都进文本，背包与仓库走同一条路", () => {
+    const text = stashItemToText(
+      toStashItem(
+        {
+          name: "Gale Keep",
+          typeLine: "Chainmail Doublet",
+          baseType: "Chainmail Doublet",
+          frameType: 2,
+          ilvl: 26,
+          explicitMods: [{ text: "+20% to Cold Resistance" }],
+          sockets: [{ group: 0 }, { group: 0 }, { group: 0 }, { group: 1 }],
+          requirements: [{ name: "Level", values: [["21", 0]] }],
+        },
+        "背包",
+      ),
+      "Body Armours",
+    );
+    const item = parseItem(text);
+    expect(item.sockets).toBe(4);
+    expect(item.links).toBe(3);
+    expect(item.requirements.level).toBe(21);
   });
 });

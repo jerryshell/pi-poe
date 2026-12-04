@@ -4,7 +4,7 @@
  */
 
 import { getCharacterItems, listCharacters, loadSession, pickCharacter } from "./session.ts";
-import { findItems, stashItemToText, type StashItem } from "./stash.ts";
+import { findItems, stashItemToText, toStashItem, type StashItem } from "./stash.ts";
 import { slotOf } from "./slots.ts";
 import { SLOT_DEFS, slotDef, type Slot } from "./slots.ts";
 import { loadBuildFile, loadSync } from "./store.ts";
@@ -46,24 +46,6 @@ interface SyncOptions {
 }
 
 const MAX_CANDIDATES_PER_SLOT = 200;
-
-function toStashItem(raw: any, tab: string): StashItem {
-  return {
-    name: raw.name ?? "",
-    typeLine: raw.typeLine ?? raw.baseType ?? "",
-    baseType: raw.baseType ?? raw.typeLine ?? "",
-    frameType: raw.frameType ?? 0,
-    ilvl: raw.ilvl,
-    icon: raw.icon,
-    tab,
-    implicitMods: raw.implicitMods,
-    explicitMods: raw.explicitMods,
-    craftedMods: raw.craftedMods,
-    fracturedMods: raw.fracturedMods,
-    enchantMods: raw.enchantMods,
-    corrupted: raw.corrupted,
-  };
-}
 
 // === 分组 ===
 

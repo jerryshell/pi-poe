@@ -236,33 +236,44 @@ async function collectTab(
   const raw = cached ?? ((await request(options.creds, league, tab.index)).items as RawItem[]);
   if (!cached) await writeTabCache(league, tab.id, raw);
   return raw.map((item) => ({
-    name: item.name ?? "",
-    typeLine: item.typeLine ?? item.baseType ?? "",
-    baseType: item.baseType ?? item.typeLine ?? "",
-    frameType: item.frameType ?? 0,
-    ilvl: item.ilvl,
-    icon: item.icon,
+    ...toStashItem(item, tab.name),
     x: item.x,
     y: item.y,
     w: item.w,
     h: item.h,
-    tab: tab.name,
-    implicitMods: modLines(item.implicitMods),
-    explicitMods: modLines(item.explicitMods),
-    craftedMods: modLines(item.craftedMods),
-    fracturedMods: modLines(item.fracturedMods),
-    enchantMods: modLines(item.enchantMods),
-    utilityMods: modLines(item.utilityMods),
-    corrupted: item.corrupted,
-    sockets: socketSummary(item).sockets,
-    links: socketSummary(item).links,
-    reqLevel: requirementOf(item, "Level"),
-    reqAttrs: {
-      str: requirementOf(item, "Str"),
-      dex: requirementOf(item, "Dex"),
-      int: requirementOf(item, "Int"),
-    },
   }));
+}
+
+/**
+ * 原始物品 → 统一文本来源对象。
+ * 仓库、背包、在戴装备都走这一条：孔位与需求等级漏掉过一次，
+ * 结果把 49 级的胸甲当成能穿。
+ */
+export function toStashItem(raw: RawItem, tab: string): StashItem {
+  return {
+    name: raw.name ?? "",
+    typeLine: raw.typeLine ?? raw.baseType ?? "",
+    baseType: raw.baseType ?? raw.typeLine ?? "",
+    frameType: raw.frameType ?? 0,
+    ilvl: raw.ilvl,
+    icon: raw.icon,
+    tab,
+    implicitMods: modLines(raw.implicitMods),
+    explicitMods: modLines(raw.explicitMods),
+    craftedMods: modLines(raw.craftedMods),
+    fracturedMods: modLines(raw.fracturedMods),
+    enchantMods: modLines(raw.enchantMods),
+    utilityMods: modLines(raw.utilityMods),
+    corrupted: raw.corrupted,
+    sockets: socketSummary(raw).sockets,
+    links: socketSummary(raw).links,
+    reqLevel: requirementOf(raw, "Level"),
+    reqAttrs: {
+      str: requirementOf(raw, "Str"),
+      dex: requirementOf(raw, "Dex"),
+      int: requirementOf(raw, "Int"),
+    },
+  };
 }
 
 // === 抓取 ===
