@@ -26,6 +26,14 @@ const SYNCED = {
   syncedAt: "2026-01-01T00:00:00.000Z",
 } as unknown as SyncState;
 
+interface ToolText {
+  content: { type: "text"; text: string }[];
+}
+
+function textOf(value: string): ToolText {
+  return { content: [{ type: "text", text: value }] };
+}
+
 /** 假 PoB：按工具名回话，失败的组合直接抛。 */
 function fakePob(options: { calls?: string[]; stats?: string } = {}): PobCall {
   return async (tool, args) => {
@@ -98,6 +106,41 @@ describe("角色导入", () => {
 
     const stored = await loadBuildFile(cwd);
     expect(stored?.life).toBe(755);
+  });
+
+  test("组内多个主动技能时按选中项算伤害，取真正出伤害的组", async () => {
+    const setup = [
+      "**Group 1**",
+      "  Active Skills: Shield Charge, Convocation",
+      "**Group 3**",
+      "  Active Skills: Vaal Absolution, Absolution",
+    ].join("\n");
+    let selected = { group: 0, skill: 0 };
+    const call: PobCall = async (tool, args) => {
+      if (tool === "lua_import_character") return textOf("Import successful");
+      if (tool === "lua_get_build_info") return textOf("Class: Witch\nLevel: 29");
+      if (tool === "get_skill_setup") return textOf(setup);
+      if (tool === "set_main_skill") {
+        selected = { group: Number(args.group_index), skill: Number(args.active_skill_index) };
+        return textOf("ok");
+      }
+      if (tool === "lua_get_stats" && args.category === "offense") {
+        const dps = selected.group === 3 ? (selected.skill === 2 ? 2313 : 0) : 100;
+        return textOf(`TotalDPS: ${dps}`);
+      }
+      if (tool === "lua_get_stats") return textOf(STATS);
+      if (tool === "get_stat_breakdown") return textOf("Current output value: 143");
+      throw new Error(`${tool} 不可用`);
+    };
+
+    const { build, mainGroup } = await importCharacterBuild(call, {
+      cwd,
+      account: "acc",
+      character: "xQxiNec",
+    });
+    expect(build.mainSkill).toBe("Absolution");
+    expect(mainGroup).toBe(3);
+    expect(selected).toEqual({ group: 3, skill: 2 });
   });
 
   test("拿不到生命就报错，不写半成品", async () => {

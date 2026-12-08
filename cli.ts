@@ -4,6 +4,7 @@
  *
  *   bun cli.ts auth <POESESSID>
  *   bun cli.ts sync
+ *   bun cli.ts import [--character 名字]
  *   bun cli.ts compare fixtures/belts/*.txt --build fixtures/build.json
  *   bun cli.ts stash --league Covens --slot belt --tab 腰带
  *   bun cli.ts tree --character <名字>
@@ -31,8 +32,10 @@ import {
   saveSession,
 } from "./src/session.ts";
 import { countBySlot, syncAll } from "./src/sync.ts";
-import { saveSync } from "./src/store.ts";
+import { buildPath, loadBuildFile, loadSync, saveSync } from "./src/store.ts";
 import { mkdir, writeFile } from "node:fs/promises";
+import { importCharacterBuild } from "./src/build-import.ts";
+import { connectPob } from "./src/pob-client.ts";
 import {
   describeAllocated,
   ensureTree,
@@ -283,6 +286,64 @@ async function main() {
       return;
     }
 
+    case "import": {
+      const cwd = process.cwd();
+      const session = await loadSession(cwd);
+      const accountFlag = args.flags.get("account");
+      const account =
+        (typeof accountFlag === "string" ? accountFlag : undefined) ??
+        session?.account ??
+        process.env.POE_ACCOUNT;
+      if (!account) {
+        throw new Error(
+          "缺账号名：加 --account，或先 bun cli.ts auth <POESESSID> --account <账号名>。",
+        );
+      }
+      const sync = await loadSync(cwd);
+      const previous = await loadBuildFile(cwd);
+      const characterFlag = args.flags.get("character");
+      const character =
+        (typeof characterFlag === "string" ? characterFlag : undefined) ??
+        sync?.character ??
+        previous?.name;
+      if (!character) throw new Error("缺角色名：加 --character，或先 bun cli.ts sync。");
+      const realmFlag = args.flags.get("realm");
+      const realm = realmFlag === "xbox" || realmFlag === "sony" ? realmFlag : "pc";
+
+      const client = await connectPob({ cwd });
+      try {
+        const { build, mainGroup } = await importCharacterBuild(client.call, {
+          cwd,
+          account,
+          character,
+          realm,
+        });
+        if (asJson) {
+          print(build);
+          return;
+        }
+        console.log(
+          `已导入：${build.name}（${build.class ?? "?"} ${build.level ?? "?"}${build.mainSkill ? ` · ${build.mainSkill}` : ""}${mainGroup != null ? `，主组 ${mainGroup}` : ""}）`,
+        );
+        console.log(
+          `生命 ${build.life} · 护盾 ${build.energyShield ?? 0} · 火 ${build.resist.fire} / 冰 ${build.resist.cold} / 电 ${build.resist.lightning} / 混 ${build.resist.chaos}`,
+        );
+        console.log(
+          `属性：力量 ${build.attributes?.str ?? "?"} / 敏捷 ${build.attributes?.dex ?? "?"} / 智力 ${build.attributes?.int ?? "?"}`,
+        );
+        console.log(`已保存到 ${showPath(buildPath(cwd))}`);
+      } catch (error) {
+        const message = (error as Error).message;
+        const hint = /unknown tool|not found|MODULE_NOT_FOUND|Cannot find/i.test(message)
+          ? "（先 bun cli.ts pob 确认 PoB、LuaJIT 与 pob-mcp 就绪）"
+          : "";
+        throw new Error(`导入失败：${message}${hint}`, { cause: error });
+      } finally {
+        await client.close();
+      }
+      return;
+    }
+
     case "stash": {
       const status = await stashStatus();
       if (!status.hasSession) {
@@ -501,6 +562,7 @@ async function main() {
   bun cli.ts price <unique...> [--league <league>]
   bun cli.ts auth <POESESSID> [--account 名字]
   bun cli.ts sync [--character 名字] [--league 联盟] [--force]
+  bun cli.ts import [--character 名字] [--account 名字] [--realm pc|xbox|sony]
   bun cli.ts stash --league <league> [--slot belt] [--tab <regex>]
   bun cli.ts stash --league <league> --slot ring --rank --build <build.json> --worn <worn.txt>
   bun cli.ts tree --character <名字>

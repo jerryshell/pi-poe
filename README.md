@@ -168,7 +168,7 @@ $env:HTTPS_PROXY="http://127.0.0.1:7890"; pwsh scripts/setup-pob.ps1   # 需要�
 
 上游 `api-stdio` 分支合并 v2.69.0 时留下两处 JavaScript 语法，LuaJIT 会报 `unexpected symbol near '?'`。`scripts/patch-pob.mjs` 负责幂等修复，安装脚本每次都会执行。
 
-`compare_items` 只对已载入的 build 计算。用 `poe_build(import)` 或 `lua_import_pobb` 载入后再比较。
+`compare_items` 只对已载入的 build 计算。用 `poe_build(import)`、`bun cli.ts import` 或 `lua_import_pobb` 载入后再比较。
 
 ## CLI
 
@@ -176,6 +176,7 @@ $env:HTTPS_PROXY="http://127.0.0.1:7890"; pwsh scripts/setup-pob.ps1   # 需要�
 | --- | --- |
 | `bun cli.ts auth <sessid>` | 保存会话并列出角色 |
 | `bun cli.ts sync` | 同步角色、装备、仓库与背包 |
+| `bun cli.ts import` | 用 headless PoB 导入当前角色，写回 `build.json` |
 | `bun cli.ts parse <file>` | 查看物品解析结果 |
 | `bun cli.ts compare <worn> <cand...>` | 单次比较 |
 | `bun cli.ts rank <worn> <cand...>` | 批量排序 |

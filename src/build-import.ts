@@ -67,43 +67,56 @@ export async function importCharacterBuild(
 
   // PoB 的角色导入不保证把主连设成「主组」：实测出现过主组落在盾牌的
   // Flame Dash + Holy Flame Totem 上，于是导入报的主技能和后续 DPS 全跟着错。
-  // 逐个组设为组长各算一次，取伤害最高的一组固定为主组。
+  // 同一组里还可能有多个主动技能，PoB 只算选中的那一个：Vaal Absolution 排第一时
+  // 整组 DPS 为空，切到第二项 Absolution 才有数字。组与主动技能一起枚举，
+  // 取伤害最高的一项固定为主组。
   let mainSkill: string | undefined;
   let mainGroup: number | undefined;
+  let mainSkillIndex: number | undefined;
   try {
     const setup = await pobText(call, "get_skill_setup", { main_only: false });
     const chunks = setup.split(/\*\*Group (\d+)[^\n]*\*\*/).slice(1);
-    const groups: { index: number; skill?: string }[] = [];
+    const groups: { index: number; skills: string[] }[] = [];
     for (let i = 0; i < chunks.length; i += 2) {
       groups.push({
         index: Number(chunks[i]),
-        skill: chunks[i + 1]
-          ?.match(/Active Skills:\s*(.+)/)?.[1]
-          ?.split(",")[0]
-          ?.trim(),
+        skills: (chunks[i + 1]?.match(/Active Skills:\s*(.+)/)?.[1] ?? "")
+          .split(",")
+          .map((skill) => skill.trim())
+          .filter(Boolean),
       });
     }
     let best = -1;
     for (const group of groups) {
-      if (!group.skill) continue;
-      try {
-        await pobText(call, "set_main_skill", { group_index: group.index });
-        const text = await pobText(call, "lua_get_stats", { category: "offense" });
-        const num = (key: string) => {
-          const n = Number(text.match(new RegExp(`^${key}: (.+)$`, "m"))?.[1]);
-          return Number.isFinite(n) ? n : 0;
-        };
-        const score = Math.max(num("TotalDPS"), num("MinionCombinedDPS"));
-        if (score > best) {
-          best = score;
-          mainSkill = group.skill;
-          mainGroup = group.index;
+      for (let index = 1; index <= group.skills.length; index += 1) {
+        try {
+          await pobText(call, "set_main_skill", {
+            group_index: group.index,
+            active_skill_index: index,
+          });
+          const text = await pobText(call, "lua_get_stats", { category: "offense" });
+          const num = (key: string) => {
+            const n = Number(text.match(new RegExp(`^${key}: (.+)$`, "m"))?.[1]);
+            return Number.isFinite(n) ? n : 0;
+          };
+          const score = Math.max(num("TotalDPS"), num("MinionCombinedDPS"));
+          if (score > best) {
+            best = score;
+            mainSkill = group.skills[index - 1];
+            mainGroup = group.index;
+            mainSkillIndex = index;
+          }
+        } catch {
+          /* 单项算不出来就跳过 */
         }
-      } catch {
-        /* 单组算不出来就跳过 */
       }
     }
-    if (mainGroup != null) await pobText(call, "set_main_skill", { group_index: mainGroup });
+    if (mainGroup != null) {
+      await pobText(call, "set_main_skill", {
+        group_index: mainGroup,
+        ...(mainSkillIndex != null ? { active_skill_index: mainSkillIndex } : {}),
+      });
+    }
   } catch {
     /* 主技能拿不到不影响导入 */
   }
