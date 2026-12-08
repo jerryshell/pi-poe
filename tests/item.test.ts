@@ -261,6 +261,36 @@ describe("升级期抗性", () => {
   });
 });
 
+describe("溢出抗性", () => {
+  const wornCold = parseItem(`Item Class: Gloves
+Rarity: Rare
+Worn
+Mesh Gloves
+--------
+Item Level: 40
+--------
++21% to Cold Resistance`);
+
+  const candidate = parseItem(`Item Class: Gloves
+Rarity: Rare
+Candidate
+Mesh Gloves
+--------
+Item Level: 40
+--------
++97 to maximum Life`);
+
+  test("面板已满但溢出够时，换掉抗性件不算破抗", () => {
+    const capped = { ...build, resist: { fire: 75, cold: 75, lightning: 75, chaos: 0 } };
+    const plain = compareCandidate(wornCold, candidate, capped);
+    expect(plain.gates.some((gate) => gate.includes("冰抗"))).toBe(true);
+
+    const over = { ...capped, resistOverCap: { cold: 39 } };
+    const withOver = compareCandidate(wornCold, candidate, over);
+    expect(withOver.gates.some((gate) => gate.includes("冰抗"))).toBe(false);
+  });
+});
+
 describe("天赋查询", () => {
   const tree = {
     tree: "test",

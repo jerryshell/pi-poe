@@ -64,6 +64,8 @@ export async function importCharacterBuild(
     await new Promise((resolve) => setTimeout(resolve, 1200));
     statsText = await pobText(call, "lua_get_stats", { category: "all" });
   }
+  // 溢出抗性只在 defense 类目里返回，all 里没有；缺了它，换掉一件抗性装会被误判成破抗
+  const defenseText = await pobText(call, "lua_get_stats", { category: "defense" });
 
   // PoB 的角色导入不保证把主连设成「主组」：实测出现过主组落在盾牌的
   // Flame Dash + Holy Flame Totem 上，于是导入报的主技能和后续 DPS 全跟着错。
@@ -128,7 +130,7 @@ export async function importCharacterBuild(
     const n = Number(value.replace(/[,\s]/g, ""));
     if (Number.isFinite(n) && !stats.has(key)) stats.set(key, n);
   };
-  for (const source of [statsText, report]) {
+  for (const source of [statsText, defenseText, report]) {
     for (const line of source.split("\n")) {
       const plain = line.match(/^\s*([A-Za-z0-9_]+):\s*(-?[\d,.]+)\s*$/);
       if (plain) remember(plain[1], plain[2]);
@@ -176,6 +178,12 @@ export async function importCharacterBuild(
       cold: stats.get("ColdResist") ?? 0,
       lightning: stats.get("LightningResist") ?? 0,
       chaos: stats.get("ChaosResist") ?? 0,
+    },
+    resistOverCap: {
+      fire: stats.get("FireResistOverCap") ?? 0,
+      cold: stats.get("ColdResistOverCap") ?? 0,
+      lightning: stats.get("LightningResistOverCap") ?? 0,
+      chaos: stats.get("ChaosResistOverCap") ?? 0,
     },
     notes: IMPORT_NOTES,
   };

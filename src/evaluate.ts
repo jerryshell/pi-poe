@@ -17,6 +17,11 @@ export interface BuildContext {
   energyShield?: number;
   /** 当前面板抗性（已包含在戴装备）。 */
   resist: Record<ResKey, number>;
+  /**
+   * 超过上限、面板上被截掉的抗性。
+   * 门槛判定要按「面板 + 溢出」算：换掉一件冰抗装不该因为面板已经 75 就被判成破抗。
+   */
+  resistOverCap?: Partial<Record<ResKey, number>>;
   /** 目标抗性下限，默认 75/75/75/-60。 */
   resistCap?: Partial<Record<ResKey, number>>;
   /** 当前总属性（装备 + 天赋）。 */
@@ -120,7 +125,7 @@ export function compareCandidate(
 
   // 1) 抗性门槛：换装后是否仍然达标
   for (const key of RES_KEYS) {
-    const before = build.resist?.[key] ?? 0;
+    const before = (build.resist?.[key] ?? 0) + (build.resistOverCap?.[key] ?? 0);
     const after = before + res[key];
     if (after >= caps[key]) continue;
     // 角色本来就没满抗（升级期），不要把任何换装都判成破抗
@@ -333,8 +338,10 @@ export function describeBuild(build: BuildContext): string {
   if (build.mainSkill) bits.push(build.mainSkill);
   if (build.lifeRegen) bits.push(`秒回 ${Math.round(build.lifeRegen)}`);
   if (build.league) bits.push(build.league);
-  const res = RES_KEYS.map((k) => `${RES_CN[k]} ${round(build.resist?.[k] ?? 0)}/${caps[k]}`).join(
-    " · ",
-  );
+  const res = RES_KEYS.map((k) => {
+    const over = build.resistOverCap?.[k] ?? 0;
+    const shown = `${RES_CN[k]} ${round(build.resist?.[k] ?? 0)}/${caps[k]}`;
+    return over > 0 ? `${shown}（超 ${round(over)}）` : shown;
+  }).join(" · ");
   return `${bits.join(" · ")}｜生命 ${build.life}｜${res}`;
 }
