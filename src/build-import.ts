@@ -15,17 +15,47 @@ import type { SyncState } from "./sync.ts";
 /** 调用 PoB MCP 工具，参数里的工具名不带 `mcp__poe_pob__` 前缀。 */
 export type PobCall = (tool: string, args: Record<string, unknown>) => Promise<unknown>;
 
+const BANDITS = ["None", "Alira", "Kraityn", "Oak"] as const;
+type Bandit = (typeof BANDITS)[number];
+
+/** 把命令行/工具参数里的强盗名收敛成 PoB 认得的值。 */
+export function normalizeBandit(raw: string): Bandit | null {
+  const found = BANDITS.find((bandit) => bandit.toLowerCase() === raw.trim().toLowerCase());
+  return found ?? null;
+}
+
+/**
+ * 抗性惩罚只能按进度估：角色 API 不返回 Act。
+ *
+ * Act 1-4 没有惩罚；Act 5 Kitava 后 -30；Act 10 Kitava 后 -60。
+ * 边界按等级粗分，宁可高估惩罚（低估抗性）也不要把破抗的装备判成安全。
+ */
+function estimateResistancePenalty(level: number | undefined): number {
+  if (level == null) return -60;
+  if (level < 40) return 0;
+  if (level < 68) return -30;
+  return -60;
+}
+
+export function normalizePenalty(raw: string): number | null {
+  const value = Number(raw);
+  return value === 0 || value === -30 || value === -60 ? value : null;
+}
+
 interface ImportOptions {
   cwd: string;
   account: string;
   character: string;
   realm?: "pc" | "xbox" | "sony";
+  bandit?: Bandit;
+  resistancePenalty?: number;
   /** 写回 build.json 之后的通知；扩展层用它刷新状态栏。 */
   onSaved?: (build: BuildContext) => void | Promise<void>;
 }
 
-const IMPORT_NOTES =
-  "由 PoB 角色导入生成。技能石属性需求仍需手工写进 requirements，未量化词缀交给 compare_items。";
+function importNotes(bandit: Bandit, penalty: number): string {
+  return `由 PoB 角色导入生成（bandit ${bandit}，抗性惩罚 ${penalty}）。技能石属性需求仍需手工写进 requirements，未量化词缀交给 compare_items。`;
+}
 
 // === PoB 调用 ===
 
@@ -51,14 +81,39 @@ export async function pobText(
 export async function importCharacterBuild(
   call: PobCall,
   options: ImportOptions,
-): Promise<{ build: BuildContext; mainGroup?: number }> {
+): Promise<{ build: BuildContext; mainGroup?: number; warnings: string[] }> {
   const realm = options.realm ?? "pc";
+  const previous = await loadBuildFile(options.cwd);
+  const warnings: string[] = [];
+
+  // 角色 API 只给天赋与装备，不给强盗选择和 Act 进度。PoB 里这两项缺省的后果是
+  // 抗性少 15（Alira）到 45（Alira + Act 10 惩罚），换装门槛会全错。
+  const storedBandit = previous?.bandit != null ? normalizeBandit(previous.bandit) : undefined;
+  let bandit = options.bandit ?? storedBandit;
+  if (bandit == null) {
+    bandit = "None";
+    warnings.push(
+      "强盗选择未记录，按 Kill all 计；若选的是 Alira，重跑 `bun cli.ts import --bandit Alira`。",
+    );
+  }
   const report = await pobText(call, "lua_import_character", {
     account_name: options.account,
     character_name: options.character,
     realm,
+    bandit,
   });
   const info = await pobText(call, "lua_get_build_info", {});
+  const field = (key: string) => info.match(new RegExp(`^${key}:\\s*(.+)$`, "m"))?.[1]?.trim();
+  const level = Number(field("Level")) || previous?.level;
+  const penalty =
+    options.resistancePenalty ?? previous?.resistancePenalty ?? estimateResistancePenalty(level);
+  if (options.resistancePenalty == null && previous?.resistancePenalty == null) {
+    warnings.push(
+      `抗性惩罚未指定，按等级 ${level ?? "?"} 估为 ${penalty}；与游戏进度不符时用 --penalty 指定。`,
+    );
+  }
+  await pobText(call, "set_config", { config_name: "resistancePenalty", value: penalty });
+
   let statsText = await pobText(call, "lua_get_stats", { category: "all" });
   for (let attempt = 0; attempt < 3 && !/^Life:/m.test(statsText); attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, 1200));
@@ -160,8 +215,6 @@ export async function importCharacterBuild(
     }
   }
 
-  const field = (key: string) => info.match(new RegExp(`^${key}:\\s*(.+)$`, "m"))?.[1]?.trim();
-  const previous = await loadBuildFile(options.cwd);
   const build: BuildContext = {
     ...previous,
     name: options.character,
@@ -173,6 +226,8 @@ export async function importCharacterBuild(
     lifeRegen: stats.get("LifeRegen"),
     life,
     energyShield: stats.get("EnergyShield") ?? 0,
+    bandit,
+    resistancePenalty: penalty,
     resist: {
       fire: stats.get("FireResist") ?? 0,
       cold: stats.get("ColdResist") ?? 0,
@@ -185,11 +240,11 @@ export async function importCharacterBuild(
       lightning: stats.get("LightningResistOverCap") ?? 0,
       chaos: stats.get("ChaosResistOverCap") ?? 0,
     },
-    notes: IMPORT_NOTES,
+    notes: importNotes(bandit, penalty),
   };
   await saveBuildFile(options.cwd, build);
   await options.onSaved?.(build);
-  return { build, mainGroup };
+  return { build, mainGroup, warnings };
 }
 
 // === 新鲜度 ===

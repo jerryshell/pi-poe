@@ -34,7 +34,7 @@ import {
 import { countBySlot, syncAll } from "./src/sync.ts";
 import { buildPath, loadBuildFile, loadSync, saveSync } from "./src/store.ts";
 import { mkdir, writeFile } from "node:fs/promises";
-import { importCharacterBuild } from "./src/build-import.ts";
+import { importCharacterBuild, normalizeBandit, normalizePenalty } from "./src/build-import.ts";
 import { connectPob } from "./src/pob-client.ts";
 import {
   describeAllocated,
@@ -309,14 +309,28 @@ async function main() {
       if (!character) throw new Error("缺角色名：加 --character，或先 bun cli.ts sync。");
       const realmFlag = args.flags.get("realm");
       const realm = realmFlag === "xbox" || realmFlag === "sony" ? realmFlag : "pc";
+      const banditFlag = args.flags.get("bandit");
+      const bandit =
+        typeof banditFlag === "string" ? (normalizeBandit(banditFlag) ?? undefined) : undefined;
+      if (banditFlag != null && bandit == null) {
+        throw new Error("--bandit 只接受 None / Alira / Kraityn / Oak。");
+      }
+      const penaltyFlag = args.flags.get("penalty");
+      const penalty =
+        typeof penaltyFlag === "string" ? (normalizePenalty(penaltyFlag) ?? undefined) : undefined;
+      if (penaltyFlag != null && penalty == null) {
+        throw new Error("--penalty 只接受 0 / -30 / -60。");
+      }
 
       const client = await connectPob({ cwd });
       try {
-        const { build, mainGroup } = await importCharacterBuild(client.call, {
+        const { build, mainGroup, warnings } = await importCharacterBuild(client.call, {
           cwd,
           account,
           character,
           realm,
+          bandit,
+          resistancePenalty: penalty,
         });
         if (asJson) {
           print(build);
@@ -326,11 +340,13 @@ async function main() {
           `已导入：${build.name}（${build.class ?? "?"} ${build.level ?? "?"}${build.mainSkill ? ` · ${build.mainSkill}` : ""}${mainGroup != null ? `，主组 ${mainGroup}` : ""}）`,
         );
         console.log(
-          `生命 ${build.life} · 护盾 ${build.energyShield ?? 0} · 火 ${build.resist.fire} / 冰 ${build.resist.cold} / 电 ${build.resist.lightning} / 混 ${build.resist.chaos}`,
+          `生命 ${build.life} · 护盾 ${build.energyShield ?? 0} · 火 ${build.resist.fire}（超 ${build.resistOverCap?.fire ?? 0}）/ 冰 ${build.resist.cold}（超 ${build.resistOverCap?.cold ?? 0}）/ 电 ${build.resist.lightning}（超 ${build.resistOverCap?.lightning ?? 0}）/ 混 ${build.resist.chaos}`,
         );
         console.log(
           `属性：力量 ${build.attributes?.str ?? "?"} / 敏捷 ${build.attributes?.dex ?? "?"} / 智力 ${build.attributes?.int ?? "?"}`,
         );
+        console.log(`口径：bandit ${build.bandit} · 抗性惩罚 ${build.resistancePenalty}`);
+        for (const warning of warnings) console.log(`⚠️ ${warning}`);
         console.log(`已保存到 ${showPath(buildPath(cwd))}`);
       } catch (error) {
         const message = (error as Error).message;
@@ -562,7 +578,7 @@ async function main() {
   bun cli.ts price <unique...> [--league <league>]
   bun cli.ts auth <POESESSID> [--account 名字]
   bun cli.ts sync [--character 名字] [--league 联盟] [--force]
-  bun cli.ts import [--character 名字] [--account 名字] [--realm pc|xbox|sony]
+  bun cli.ts import [--character 名字] [--account 名字] [--realm pc|xbox|sony] [--bandit Alira] [--penalty -30]
   bun cli.ts stash --league <league> [--slot belt] [--tab <regex>]
   bun cli.ts stash --league <league> --slot ring --rank --build <build.json> --worn <worn.txt>
   bun cli.ts tree --character <名字>

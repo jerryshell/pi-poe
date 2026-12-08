@@ -414,6 +414,16 @@ export default function (pi: ExtensionAPI) {
         Type.String({ description: "角色名（区分大小写）；省略则先列出该账号下的角色" }),
       ),
       realm: Type.Optional(StringEnum(["pc", "xbox", "sony"] as const)),
+      bandit: Type.Optional(
+        StringEnum(["None", "Alira", "Kraityn", "Oak"] as const, {
+          description: "强盗任务选择；角色 API 不返回，第一次导入必须补",
+        }),
+      ),
+      penalty: Type.Optional(
+        Type.Union([Type.Literal(0), Type.Literal(-30), Type.Literal(-60)], {
+          description: "抗性惩罚：0 / -30 / -60；不传则沿用快照，否则按等级估",
+        }),
+      ),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       if (params.action === "template") {
@@ -491,11 +501,13 @@ ${list}
             };
           }
 
-          const { build, mainGroup } = await importCharacterBuild(call, {
+          const { build, mainGroup, warnings } = await importCharacterBuild(call, {
             cwd: ctx.cwd,
             account,
             character: params.character,
             realm,
+            bandit: params.bandit,
+            resistancePenalty: params.penalty,
             onSaved: () => refreshStatus(ctx),
           });
 
@@ -505,8 +517,10 @@ ${list}
                 type: "text",
                 text: [
                   `已导入：${build.name}（${build.class ?? "?"} ${build.level ?? "?"}${build.mainSkill ? ` · ${build.mainSkill}` : ""}${mainGroup != null ? `（主组 ${mainGroup}）` : ""}）`,
-                  `生命 ${build.life} · 护盾 ${build.energyShield ?? 0} · 火 ${build.resist.fire} / 冰 ${build.resist.cold} / 电 ${build.resist.lightning} / 混 ${build.resist.chaos}`,
+                  `生命 ${build.life} · 护盾 ${build.energyShield ?? 0} · 火 ${build.resist.fire}（超 ${build.resistOverCap?.fire ?? 0}）/ 冰 ${build.resist.cold}（超 ${build.resistOverCap?.cold ?? 0}）/ 电 ${build.resist.lightning}（超 ${build.resistOverCap?.lightning ?? 0}）/ 混 ${build.resist.chaos}`,
                   `属性：力量 ${build.attributes?.str ?? "?"} / 敏捷 ${build.attributes?.dex ?? "?"} / 智力 ${build.attributes?.int ?? "?"}（装备需求按这个判）`,
+                  `口径：bandit ${build.bandit} · 抗性惩罚 ${build.resistancePenalty}`,
+                  ...warnings.map((warning) => `⚠️ ${warning}`),
                   "技能石属性需求仍需手工写进 requirements；未量化词缀交给 compare_items。",
                   `已保存到 ${buildPath(ctx.cwd)}`,
                 ].join("\n"),

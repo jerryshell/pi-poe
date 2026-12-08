@@ -16,6 +16,10 @@ const STATS = [
   "ChaosResist: 8",
 ].join("\n");
 
+const DEFENSE = ["ColdResistOverCap: 12", "FireResistOverCap: 3", "LightningResistOverCap: 0"].join(
+  "\n",
+);
+
 const SYNCED = {
   character: "xQxiNec",
   level: 29,
@@ -34,10 +38,18 @@ function textOf(value: string): ToolText {
   return { content: [{ type: "text", text: value }] };
 }
 
+interface PobCallRecord {
+  tool: string;
+  args: Record<string, unknown>;
+}
+
 /** 假 PoB：按工具名回话，失败的组合直接抛。 */
-function fakePob(options: { calls?: string[]; stats?: string } = {}): PobCall {
+function fakePob(
+  options: { calls?: string[]; log?: PobCallRecord[]; stats?: string; defense?: string } = {},
+): PobCall {
   return async (tool, args) => {
     options.calls?.push(tool);
+    options.log?.push({ tool, args });
     const text =
       tool === "lua_import_character"
         ? "Import successful"
@@ -46,12 +58,16 @@ function fakePob(options: { calls?: string[]; stats?: string } = {}): PobCall {
           : tool === "lua_get_stats"
             ? args.category === "all"
               ? (options.stats ?? STATS)
-              : "TotalDPS: 100"
-            : tool === "get_skill_setup"
-              ? ""
-              : tool === "get_stat_breakdown"
-                ? "Current output value: 143"
-                : null;
+              : args.category === "defense"
+                ? (options.defense ?? DEFENSE)
+                : "TotalDPS: 100"
+            : tool === "set_config"
+              ? "Configuration Updated"
+              : tool === "get_skill_setup"
+                ? ""
+                : tool === "get_stat_breakdown"
+                  ? "Current output value: 143"
+                  : null;
     if (text == null) throw new Error(`${tool} 不可用`);
     return { content: [{ type: "text", text }] };
   };
@@ -75,10 +91,19 @@ const OLD: BuildContext = {
 };
 
 let cwd = "";
+const tempDirs: string[] = [];
 const saved = { sessid: process.env.POE_SESSID, account: process.env.POE_ACCOUNT };
+
+/** 口径用例不与主目录共享快照，避免上一条用例写入的 bandit 影响下一条。 */
+async function freshCwd(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "pi-poe-build-"));
+  tempDirs.push(dir);
+  return dir;
+}
 
 beforeAll(async () => {
   cwd = await mkdtemp(join(tmpdir(), "pi-poe-build-"));
+  tempDirs.push(cwd);
   // 会话与账号只从文件或显式参数来，环境变量会让用例互相污染
   delete process.env.POE_SESSID;
   delete process.env.POE_ACCOUNT;
@@ -87,7 +112,7 @@ beforeAll(async () => {
 afterAll(async () => {
   if (saved.sessid) process.env.POE_SESSID = saved.sessid;
   if (saved.account) process.env.POE_ACCOUNT = saved.account;
-  await rm(cwd, { recursive: true, force: true });
+  await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
 describe("角色导入", () => {
@@ -101,6 +126,7 @@ describe("角色导入", () => {
     expect(build.energyShield).toBe(149);
     expect(build.level).toBe(29);
     expect(build.resist).toEqual({ fire: 75, cold: 75, lightning: 75, chaos: 8 });
+    expect(build.resistOverCap).toEqual({ fire: 3, cold: 12, lightning: 0, chaos: 0 });
     expect(build.attributes).toEqual({ str: 143, dex: 143, int: 143 });
     expect(mainGroup).toBeUndefined();
 
@@ -128,7 +154,9 @@ describe("角色导入", () => {
         const dps = selected.group === 3 ? (selected.skill === 2 ? 2313 : 0) : 100;
         return textOf(`TotalDPS: ${dps}`);
       }
+      if (tool === "lua_get_stats" && args.category === "defense") return textOf(DEFENSE);
       if (tool === "lua_get_stats") return textOf(STATS);
+      if (tool === "set_config") return textOf("Configuration Updated");
       if (tool === "get_stat_breakdown") return textOf("Current output value: 143");
       throw new Error(`${tool} 不可用`);
     };
@@ -153,6 +181,57 @@ describe("角色导入", () => {
       }),
     ).rejects.toThrow(/没有返回 Life/);
     expect(calls).toContain("lua_get_stats");
+  });
+});
+
+describe("导入口径（bandit 与抗性惩罚）", () => {
+  test("显式参数会传给 PoB 并写进快照", async () => {
+    const dir = await freshCwd();
+    const log: PobCallRecord[] = [];
+    const { build, warnings } = await importCharacterBuild(fakePob({ log }), {
+      cwd: dir,
+      account: "acc",
+      character: "xQxiNec",
+      bandit: "Alira",
+      resistancePenalty: -30,
+    });
+    const importCall = log.find((r) => r.tool === "lua_import_character");
+    expect(importCall?.args.bandit).toBe("Alira");
+    const configCall = log.find((r) => r.tool === "set_config");
+    expect(configCall?.args).toEqual({ config_name: "resistancePenalty", value: -30 });
+    expect(build.bandit).toBe("Alira");
+    expect(build.resistancePenalty).toBe(-30);
+    expect(warnings).toEqual([]);
+  });
+
+  test("没给参数时 bandit 按 Kill all 并告警，惩罚按等级估", async () => {
+    const dir = await freshCwd();
+    const log: PobCallRecord[] = [];
+    const { build, warnings } = await importCharacterBuild(fakePob({ log }), {
+      cwd: dir,
+      account: "acc",
+      character: "xQxiNec",
+    });
+    expect(build.bandit).toBe("None");
+    expect(build.resistancePenalty).toBe(0);
+    expect(log.find((r) => r.tool === "set_config")?.args.value).toBe(0);
+    expect(warnings.join("")).toContain("强盗选择未记录");
+    expect(warnings.join("")).toContain("抗性惩罚");
+  });
+
+  test("重导沿用快照里的口径，不再告警", async () => {
+    const dir = await freshCwd();
+    await saveBuildFile(dir, { ...OLD, bandit: "Alira", resistancePenalty: -30 });
+    const log: PobCallRecord[] = [];
+    const { build, warnings } = await importCharacterBuild(fakePob({ log }), {
+      cwd: dir,
+      account: "acc",
+      character: "xQxiNec",
+    });
+    expect(log.find((r) => r.tool === "lua_import_character")?.args.bandit).toBe("Alira");
+    expect(log.find((r) => r.tool === "set_config")?.args.value).toBe(-30);
+    expect(build.bandit).toBe("Alira");
+    expect(warnings).toEqual([]);
   });
 });
 

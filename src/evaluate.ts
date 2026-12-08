@@ -33,6 +33,10 @@ export interface BuildContext {
   mainSkill?: string;
   /** 每秒生命回复，RF 判断用。 */
   lifeRegen?: number;
+  /** 强盗任务选择。角色 API 不返回，导入时必须显式补。 */
+  bandit?: string;
+  /** 抗性惩罚（0 / -30 / -60）。角色 API 不返回进度，导入时按等级估或手工指定。 */
+  resistancePenalty?: number;
   notes?: string;
 }
 

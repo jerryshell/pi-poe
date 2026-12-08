@@ -109,7 +109,7 @@
 - `poe_sync`：同步角色、当前装备、仓库各槽位候选与背包成品，结果写入 `.pi/poe/sync.json`（缓存里 `worn`/`bag`/`candidates` 都按槽位存物品原文，戒指与双持是数组；`bagItemCount` 是计数不是列表）。默认角色取 `build.json` 里的名字，其次上次同步的角色，都没有才取该联盟最高级；背包成品并入候选，另在 `bag` 字段留来源并在输出里列名。白板底子只计数，不参与数值比较；未鉴定物品拿不到词缀，需提示重同步或手动贴文本。会话过期时 `get-items` 不报错，只退回未登录版本（响应缺 `inventory`、背包为空），同步据此直接报错，不把空背包当事实写进缓存；`build.json` 与同步到的角色等级不一致时，`poe_sync`、`poe_compare`、`poe_stash` 的 `rank` 会先用 PoB 补导一次再比较（旧快照算出的抗性、生命与等级门槛都是错的，只提示的话用户下次仍会照旧比较），补导失败才退回文字提示，并按旧快照继续。孔位与宝石来自接口的 `socketedItems`，装配问题不必再走 PoB 导入；金币（洗点用）一并记下。角色接口的 `inventoryId` 里头盔是 `Helm`。
 - `poe_item`：解析用户粘贴的物品文本，只返回摘要，不写入文件。不读剪贴板。
 - `poe_compare`：按 `slot` 比较（默认 `belt`），候选超过 2 件时自动排序；珠宝无基线，只列词缀。`craft` 取 `none`、`free`（默认）、`all`，工艺口径见 3.1。没有会话或要临时比较时，用 `wornText` 传基准、`items` 传候选文本，两者都可与同步缓存并存。该工具校验抗性、属性、等级与职业门槛：属性门槛取装备自身 `requirements` 与 `build.requirements`（技能石）的较大者，角色属性未知时只告警不判；稀有物品的需求等级由词缀抬高，以仓库接口返回的 `requirements` 为准；文本里没有 `Requirements` 时只给「需求等级未提供」告警，不默认能穿。PoB 源码里稀有件需求等级的算法是 `max(基底等级, floor(词缀 ilvl × 0.8))`，且它自己也标注导入文本里的 `Level` 不一定可信。
-- `poe_build`：角色快照的导入、读取、写入与模板。导入由 headless PoB 完成，只填生命、护盾、四抗、溢出抗性、职业与等级；解析与补导在 `src/build-import.ts`。
+- `poe_build`：角色快照的导入、读取、写入与模板。导入由 headless PoB 完成，只填生命、护盾、四抗、溢出抗性、职业与等级；解析与补导在 `src/build-import.ts`。角色 API 不返回强盗选择与 Act 进度，导入必须显式补：`bandit` 与 `resistancePenalty`（0 / -30 / -60）写进快照，重导自动沿用；都没有时 bandit 按 Kill all、惩罚按等级估（<40 为 0，<68 为 -30，其余 -60），并输出告警。缺这两项 PoB 会把面板抗性算低 15-45 点，换装门槛全错。
 - `poe_stash`：仓库统计与排序，有会话即可用；`action="search"` 不按槽位过滤，宝石、通货这类没有装备槽的东西也能按名字搜到（`gemLevel` 一并带出）。
 - `poe_tree`：查询官方天赋树。`search`/`node`/`mastery` 查数据，`mine` 看角色，`path` 算路径，`power`/`plan` 走 PoB 计算。任何天赋结论都必须先查它。
 
